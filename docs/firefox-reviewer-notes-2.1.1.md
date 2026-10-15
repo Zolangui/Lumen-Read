@@ -126,12 +126,12 @@ That reproduction used Windows/Node 18.20.8/pnpm 10.6.4; archive container
 timestamps were not compared. It does not verify the updated archive below.
 No signed-AMO artifact was produced.
 
-### Updated Firefox package - October 12 build
+### Updated Firefox package - October 15 build
 
 The current unsigned Firefox 2.1.1 package was built on Windows x64 with
 Node 22.23.3/pnpm 10.6.4, with lint, type checking and production output gates
 enabled. Its SHA-256 is
-`cddfa43a94d51bb276461403a3d82152b99bc608243777e51ae04c6ee6a1493a`.
+`4698c307dd3304a473d9ff53f7c5cdb690d26a4de4009d359cd9552292079186`.
 It includes the build-cache improvements and the reader-theme ownership fix:
 Adaptive no longer has its validated foreground overwritten by a later global
 theme update on EPUBs with an authored light background. Removing reader theme
@@ -142,6 +142,14 @@ in Firefox and Edge, and additional Firefox presentation fixtures. A supplied
 Japanese vertical-writing EPUB was checked locally; it is not distributed.
 These integration/fixture checks do not replace a full installed-extension
 navigation or compatibility test.
+
+Before submission, the October 15 production rebuild passed all three build
+tasks (lint, type checking and bundle), and its 79 generated files were compared
+byte-for-byte with the freshly packaged Firefox ZIP. The existing reader-core
+and targeted EPUB engine suites passed 223 and 166 tests, respectively. After
+moving the build adapter's prefetch error propagation out of `finally` to satisfy
+the commit lint gate, its 11 focused tests were repeated successfully. No
+production reader behaviour was changed in that narrow build-script adjustment.
 
 The updated source archive is generated from the committed source corresponding
 to this Firefox build, rather than reusing the October 10 source ZIP. A fresh
