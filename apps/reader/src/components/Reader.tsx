@@ -50,16 +50,10 @@ import {
   type DevelopmentPresentationConfiguration,
 } from '../lib/development-presentation'
 import { applyLegacyDarkRepair } from '../lib/legacy-dark-repair'
+import { applyReaderTheme } from '../lib/reader-theme'
 import { BookTab, reader, useReaderSnapshot } from '../models'
 import { isTouchScreen } from '../platform'
-import {
-  DARK_READER_LINK_COLOR,
-  DARK_READER_TEXT_COLOR,
-  LIGHT_READER_LINK_COLOR,
-  LIGHT_READER_TEXT_COLOR,
-  READER_LINK_COLOR_PROPERTY,
-  updateCustomStyle,
-} from '../styles'
+import { updateCustomStyle } from '../styles'
 
 import { Annotations } from './Annotation'
 import { NewReaderLayout } from './NewReaderLayout'
@@ -354,6 +348,17 @@ function BookPane({ tab, onMouseDown, active }: BookPaneProps) {
       cancelled = true
     }
   }, [tab, rendered])
+
+  // Set the paint owner before engine attachment and passive redisplay. The
+  // production opt-in must follow the same ownership rule as test builds.
+  useLayoutEffect(() => {
+    if (!rendition) return
+    applyReaderTheme(rendition as unknown as Rendition, {
+      dark,
+      backgroundColor,
+      adaptive: isAdaptiveEnabled,
+    })
+  }, [rendition, dark, backgroundColor, isAdaptiveEnabled])
 
   // The engine attaches in the dedicated presentation-test build or when the
   // user opts in via settings. The release scripts compile the test branch
@@ -1089,23 +1094,6 @@ function BookPane({ tab, onMouseDown, active }: BookPaneProps) {
   }, [typography.spread, rendition])
 
   useEffect(() => applyCustomStyle(), [applyCustomStyle])
-
-  useEffect(() => {
-    if (dark === undefined) return
-    rendition?.themes.override(
-      READER_LINK_COLOR_PROPERTY,
-      dark ? DARK_READER_LINK_COLOR : LIGHT_READER_LINK_COLOR,
-      true,
-    )
-    if (DEVELOPMENT_PRESENTATION_TEST_ENABLED) return
-    // set `!important` when in dark mode
-    const color = dark ? DARK_READER_TEXT_COLOR : LIGHT_READER_TEXT_COLOR
-    rendition?.themes.override('color', color, dark)
-
-    if (backgroundColor) {
-      rendition?.themes.override('background-color', backgroundColor, true)
-    }
-  }, [rendition, dark, backgroundColor])
 
   // Force resize after initial render
   useEffect(() => {

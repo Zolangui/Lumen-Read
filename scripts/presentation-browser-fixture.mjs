@@ -31,6 +31,7 @@ const artifactsRoot = path.join(
   'presentation-fixtures',
 )
 const allFixtureCases = [
+  'reader-theme',
   'pink-callout',
   'wide-table',
   'author-theme',

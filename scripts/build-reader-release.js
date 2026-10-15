@@ -1,7 +1,8 @@
-const { exec } = require('child_process')
+const { execFile } = require('child_process')
 const path = require('path')
 
 const rootDir = path.resolve(__dirname, '..')
+const turboCli = require.resolve('turbo/bin/turbo')
 const MAX_OUTPUT_BUFFER = 50 * 1024 * 1024
 
 function ignoreBrokenPipe(stream) {
@@ -13,14 +14,19 @@ function ignoreBrokenPipe(stream) {
 ignoreBrokenPipe(process.stdout)
 ignoreBrokenPipe(process.stderr)
 
-function run(name, command) {
+function run(name, args) {
   console.log(`Starting ${name}...`)
 
   return new Promise((resolve, reject) => {
-    const child = exec(
-      command,
+    const child = execFile(
+      process.execPath,
+      [turboCli, ...args],
       {
         cwd: rootDir,
+        env: {
+          ...process.env,
+          LUMEN_BUILD_RUNTIME: `${process.version}|${process.platform}|${process.arch}`,
+        },
         windowsHide: true,
         maxBuffer: MAX_OUTPUT_BUFFER,
       },
@@ -41,22 +47,20 @@ function run(name, command) {
 }
 
 async function main() {
-  const readerFilter = '--filter=@flow/reader --output-logs=errors-only'
-  const results = await Promise.allSettled([
-    run('type checking', `pnpm turbo run typecheck ${readerFilter}`),
-    run('linting', `pnpm turbo run lint ${readerFilter}`),
-    run(
-      'production bundle',
-      `pnpm turbo run build:export:bundle ${readerFilter}`,
-    ),
+  // One scheduler/hash pass instead of three independent Turbo processes.
+  // The three gates still run concurrently; --continue collects every failure
+  // and Turbo exits nonzero if any gate failed. Do not use --parallel here:
+  // it would ignore task dependencies if we add upstream checks later.
+  await run('type checking, linting and production bundle', [
+    'run',
+    'typecheck',
+    'lint',
+    'build:export:bundle',
+    '--filter=@flow/reader',
+    '--concurrency=3',
+    '--continue',
+    '--output-logs=errors-only',
   ])
-
-  const failures = results.filter((result) => result.status === 'rejected')
-  if (failures.length > 0) {
-    failures.forEach((failure) => console.error(failure.reason))
-    process.exitCode = 1
-    return
-  }
 
   console.log('Release reader build completed successfully.')
 }

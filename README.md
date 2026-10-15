@@ -203,6 +203,14 @@ pnpm build:ext:firefox:prod
 Each extension build writes browser-specific files to `apps/extension/dist`.
 Build again for the target browser before loading or packaging it.
 
+Production builds reuse Turbo task results and keep the local Next/TypeScript
+incremental cache. Lint and type checking remain mandatory release gates; the
+production bundle stays minified and packaged assets are verified on every build.
+Each build prints stage timings. Switching between Firefox and Chromium can reuse
+the same reader bundle, but do not build them simultaneously: they share `dist`.
+See [build performance and cache safety](docs/build-performance.md) for cache
+invalidation rules, troubleshooting and measurement instructions.
+
 ### Reproducible Firefox release build (AMO)
 
 This repository is the source archive for the Firefox add-on. It contains the
@@ -227,9 +235,9 @@ copying, Firefox manifest selection, and ZIP packaging. This is the archive
 submitted to Firefox Add-ons; do not submit the source archive itself as the
 extension package.
 
-For the current release verification, the tested environment is Windows x64,
-Node.js 18.20.8 and pnpm 10.6.4. Node 18 is no longer supported upstream; newer
-Node versions must be verified before claiming equivalent release output.
+For the current Firefox package, the tested environment is Windows x64,
+Node.js 22.23.3 and pnpm 10.6.4. Install that Node.js version and the Microsoft
+Visual C++ Redistributable x64 required by Next.js's Windows SWC binary.
 Specify the actual tested environment in the reviewer notes. Include the
 vendored `apps/reader/public/fonts` directory and its licenses in source archives.
 

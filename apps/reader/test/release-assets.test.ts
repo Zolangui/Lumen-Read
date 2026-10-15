@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import vm from 'node:vm'
 
@@ -9,7 +10,71 @@ import locales from '../locales'
 const readerRoot = path.resolve(__dirname, '..')
 const repoRoot = path.resolve(readerRoot, '../..')
 
+function loadBuildConfig(
+  environment: Record<string, string>,
+  cpuCount = 8,
+  imports: string[] = [],
+) {
+  const configModule: { exports: Record<string, any> } = { exports: {} }
+  vm.runInNewContext(
+    fs.readFileSync(path.join(readerRoot, 'next.config.js'), 'utf8'),
+    {
+      module: configModule,
+      __dirname: readerRoot,
+      process: { env: environment },
+      require: (name: string) => {
+        imports.push(name)
+        if (name === 'path') return path
+        if (name === 'os')
+          return { ...os, cpus: () => Array(cpuCount).fill({}) }
+        if (name === '../extension/package.json') {
+          return JSON.parse(
+            fs.readFileSync(
+              path.join(repoRoot, 'apps/extension/package.json'),
+              'utf8',
+            ),
+          )
+        }
+        if (name === '@sentry/nextjs') {
+          return { withSentryConfig: (config: unknown) => config }
+        }
+        if (
+          [
+            '@next/bundle-analyzer',
+            'next-pwa',
+            'next-transpile-modules',
+          ].includes(name)
+        ) {
+          return () => (config: unknown) => config
+        }
+        throw new Error(`Unexpected config dependency: ${name}`)
+      },
+    },
+  )
+  return configModule.exports
+}
+
 describe('offline UI and release metadata', () => {
+  it('does not load disabled PWA, analyzer or Sentry dependency graphs for extensions', () => {
+    const imports: string[] = []
+    loadBuildConfig(
+      { NEXT_PUBLIC_IS_EXPORT: 'true', NODE_ENV: 'production' },
+      8,
+      imports,
+    )
+    expect(imports).not.toContain('next-pwa')
+    expect(imports).not.toContain('@sentry/nextjs')
+    expect(imports).not.toContain('@next/bundle-analyzer')
+    expect(imports).toContain('next-transpile-modules')
+  })
+
+  it('still loads enabled web plugins and the explicitly requested analyzer', () => {
+    const imports: string[] = []
+    loadBuildConfig({ NODE_ENV: 'production', ANALYZE: 'true' }, 8, imports)
+    expect(imports).toContain('next-pwa')
+    expect(imports).toContain('@sentry/nextjs')
+    expect(imports).toContain('@next/bundle-analyzer')
+  })
   it('translates every local-backup control and outcome in all supported languages', () => {
     const keys = Object.keys(locales['en-US']).filter((key) =>
       key.startsWith('settings.backup.'),
@@ -29,44 +94,75 @@ describe('offline UI and release metadata', () => {
     // This unit tests the real config's ID contract. Full package builds test
     // its plugin integration separately; do not load their timers/watchers in
     // the unit runner or depend on its cwd/environment.
-    const configModule: { exports: Record<string, any> } = { exports: {} }
-    vm.runInNewContext(
-      fs.readFileSync(path.join(readerRoot, 'next.config.js'), 'utf8'),
-      {
-        module: configModule,
-        __dirname: readerRoot,
-        process: {
-          env: { NEXT_PUBLIC_IS_EXPORT: 'true', NODE_ENV: 'production' },
-        },
-        require: (name: string) => {
-          if (name === 'path') return path
-          if (name === '../extension/package.json') return { version }
-          if (name === '@sentry/nextjs') {
-            return { withSentryConfig: (config: unknown) => config }
-          }
-          if (
-            [
-              '@next/bundle-analyzer',
-              'next-pwa',
-              'next-transpile-modules',
-            ].includes(name)
-          ) {
-            return () => (config: unknown) => config
-          }
-          throw new Error(`Unexpected config dependency: ${name}`)
-        },
-      },
-    )
-    expect(await configModule.exports.generateBuildId()).toBe(
-      `lumen-${version}`,
-    )
-    expect(await configModule.exports.generateBuildId()).toBe(
-      `lumen-${version}`,
-    )
+    const config = loadBuildConfig({
+      NEXT_PUBLIC_IS_EXPORT: 'true',
+      NODE_ENV: 'production',
+    })
+    expect(await config.generateBuildId()).toBe(`lumen-${version}`)
+    expect(await config.generateBuildId()).toBe(`lumen-${version}`)
     const turbo = JSON.parse(
       fs.readFileSync(path.join(repoRoot, 'turbo.json'), 'utf8'),
     )
     expect(turbo.globalDependencies).toContain('apps/extension/package.json')
+  })
+
+  it('limits static-export workers without weakening minification or validation', () => {
+    for (const cpuCount of [1, 2, 8, 32]) {
+      const config = loadBuildConfig(
+        { NEXT_PUBLIC_IS_EXPORT: 'true', NODE_ENV: 'production' },
+        cpuCount,
+      )
+      expect(config.experimental.cpus).toBe(
+        Math.max(1, Math.min(3, cpuCount - 1)),
+      )
+      expect(config.outputFileTracing).toBe(false)
+      expect(config.typescript.ignoreBuildErrors).toBe(false)
+      expect(config.eslint.ignoreDuringBuilds).toBe(false)
+      expect(config.compress).toBe(true)
+    }
+  })
+
+  it('keeps web and standalone Docker tracing/worker behavior unchanged', () => {
+    const web = loadBuildConfig({ NODE_ENV: 'production' })
+    expect(web.outputFileTracing).toBeUndefined()
+    expect(web.experimental).toBeUndefined()
+    const docker = loadBuildConfig({
+      NEXT_PUBLIC_IS_EXPORT: 'true',
+      NODE_ENV: 'production',
+      DOCKER: 'true',
+    })
+    expect(docker.output).toBe('standalone')
+    expect(docker.outputFileTracing).toBeUndefined()
+    expect(docker.experimental.cpus).toBeUndefined()
+    expect(path.resolve(docker.experimental.outputFileTracingRoot)).toBe(
+      repoRoot,
+    )
+  })
+
+  it('avoids persisting only the unused static-export Edge server cache', () => {
+    const extension = loadBuildConfig({ NEXT_PUBLIC_IS_EXPORT: 'true' })
+    const web = loadBuildConfig({})
+    const docker = loadBuildConfig({
+      NEXT_PUBLIC_IS_EXPORT: 'true',
+      DOCKER: 'true',
+    })
+    const makeCompiler = (name: string) => ({
+      name,
+      cache: { type: 'filesystem' },
+      experiments: {},
+    })
+    const edge = makeCompiler('edge-server')
+    extension.webpack(edge, { dev: false, isServer: true })
+    expect(edge.cache).toBe(false)
+    for (const [config, name] of [
+      [extension, 'server'],
+      [web, 'edge-server'],
+      [docker, 'edge-server'],
+    ] as const) {
+      const compiler = makeCompiler(name)
+      config.webpack(compiler, { dev: false, isServer: true })
+      expect(compiler.cache).toEqual({ type: 'filesystem' })
+    }
   })
   it('localizes all Dropbox authorization outcomes in every supported language', () => {
     for (const dictionary of Object.values(locales)) {

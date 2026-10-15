@@ -6,39 +6,15 @@ import { Settings } from './state'
 import { keys } from './utils'
 
 export const activeClass = 'bg-primary70'
-export const LIGHT_READER_TEXT_COLOR = '#3f484a'
-export const DARK_READER_TEXT_COLOR = '#bfc8ca'
-export const LIGHT_READER_LINK_COLOR = '#1e40af'
-export const DARK_READER_LINK_COLOR = '#93c5fd'
-export const READER_LINK_COLOR_PROPERTY = '--lumen-reader-link-color'
-export const defaultStyle = {
-  html: {
-    padding: '0 !important',
-    width: '100% !important',
-    'max-width': '100% !important',
-    margin: '0 !important',
-  },
-  body: {
-    background: 'transparent',
-    // width, max-width, and margin removed to allow dynamic centering and prevent cutoff
-  },
-  iframe: {
-    width: '100% !important',
-    height: '100% !important',
-  },
-  'a:any-link': {
-    color: `var(${READER_LINK_COLOR_PROPERTY}, ${LIGHT_READER_LINK_COLOR})`,
-    'text-decoration': 'none !important',
-  },
-  '::selection': {
-    'background-color': 'rgba(3, 102, 214, 0.2)',
-  },
-  '.glow-highlight': {
-    'background-color': 'rgba(6, 182, 212, 0.4) !important',
-    'border-radius': '2px',
-    'box-shadow': '0 0 8px rgba(6, 182, 212, 0.6)',
-  },
-}
+
+export {
+  defaultStyle,
+  LIGHT_READER_TEXT_COLOR,
+  DARK_READER_TEXT_COLOR,
+  LIGHT_READER_LINK_COLOR,
+  DARK_READER_LINK_COLOR,
+  READER_LINK_COLOR_PROPERTY,
+} from './lib/reader-theme'
 
 const camelToSnake = (str: string) =>
   str.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)

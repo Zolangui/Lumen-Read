@@ -8,12 +8,12 @@ and bundled font assets/licenses. It does not contain `node_modules`, minified
 build output, release ZIPs, credentials, private planning/audits or personal EPUBs.
 The upstream public-domain Alice test fixtures are legitimate source fixtures.
 
-Tested build environment: **Windows x64, Node 18.20.8, pnpm 10.6.4**.
-Install Node 18.20.8 from the Node.js distribution archive and the Microsoft
+Current Firefox build environment: **Windows x64, Node 22.23.3, pnpm 10.6.4**.
+Install Node 22.23.3 from the Node.js distribution archive and the Microsoft
 Visual C++ Redistributable x64 required by Next.js's Windows SWC binary.
-Node 18 is end-of-life; this documents the validated reproduction environment,
-not a recommendation for new deployments. A supported-Node migration is still
-separate work. Internet access is needed for the initial dependency installation.
+Internet access is needed for the initial dependency installation. The older
+Node 18 evidence below is historical and is not the environment used to produce
+the updated Firefox package.
 
 From the extracted source directory, run:
 
@@ -105,11 +105,10 @@ The final Chromium package's backup screen, cross-browser ZIP restore and restor
 book rendering passed in an isolated Edge 155 profile. The Chromium smoke accepts
 the confirmation programmatically; Firefox separately exercises the native dialog.
 
-Addons-linter 10.13.0, run separately using Node 22.21.1, reports **zero errors
-and nine warnings** on the final Firefox package. Source dispositions are in
+For the October 10 package, addons-linter 10.13.0, run separately using Node
+22.21.1, reported **zero errors and nine warnings**. Source dispositions are in
 [2.1.0 reviewer notes](firefox-reviewer-notes-2.1.0.md#nine-addons-linter-warnings-source-attribution).
-The DOMPurify, Next.js, ReactDOM, entity-decoder, micromark and Prism locations
-are unchanged. The JSZip runtime-argument warning is now at
+That package's JSZip runtime-argument warning was at
 `_next/static/chunks/pages/_app-8efe5b403b3c11c1.js:21:144`.
 These warnings are documented, not suppressed; this is not a security certification.
 The reader's iframe stays sandboxed with `allow-same-origin`, without
@@ -120,8 +119,31 @@ first-install/upgrade consent, Firefox 142, Android/Linux and reproducibility
 on other operating systems are not asserted as tested. Keep these limits in
 mind when interpreting the release's verification evidence.
 
-A clean extraction of the source archive, offline frozen-lockfile dependency
+For the October 10 source archive, a clean extraction, offline frozen-lockfile dependency
 installation using the populated pnpm store, and `pnpm package:firefox` in a
 separate folder reproduced all **79 extracted Firefox package files byte-for-byte**.
-This checks source/build reproducibility on the environment above; archive
-container timestamps were not compared. No signed-AMO artifact was produced.
+That reproduction used Windows/Node 18.20.8/pnpm 10.6.4; archive container
+timestamps were not compared. It does not verify the updated archive below.
+No signed-AMO artifact was produced.
+
+### Updated Firefox package - October 12 build
+
+The current unsigned Firefox 2.1.1 package was built on Windows x64 with
+Node 22.23.3/pnpm 10.6.4, with lint, type checking and production output gates
+enabled. Its SHA-256 is
+`cddfa43a94d51bb276461403a3d82152b99bc608243777e51ae04c6ee6a1493a`.
+It includes the build-cache improvements and the reader-theme ownership fix:
+Adaptive no longer has its validated foreground overwritten by a later global
+theme update on EPUBs with an authored light background. Removing reader theme
+overrides restores the original inline values and priorities.
+
+The fix passed 190 targeted unit tests, the shared reader-theme browser fixture
+in Firefox and Edge, and additional Firefox presentation fixtures. A supplied
+Japanese vertical-writing EPUB was checked locally; it is not distributed.
+These integration/fixture checks do not replace a full installed-extension
+navigation or compatibility test.
+
+The updated source archive is generated from the committed source corresponding
+to this Firefox build, rather than reusing the October 10 source ZIP. A fresh
+separate-folder rebuild of this updated archive has not yet been asserted.
+The older Chromium package is not evidence for this Firefox-only update.

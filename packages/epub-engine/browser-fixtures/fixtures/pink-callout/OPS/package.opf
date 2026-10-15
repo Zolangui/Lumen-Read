@@ -9,6 +9,7 @@
     <meta property="rendition:spread">none</meta>
   </metadata>
   <manifest>
+    <item id="reader-theme" href="reader-theme.xhtml" media-type="application/xhtml+xml" />
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav" />
     <item id="pink" href="pink.xhtml" media-type="application/xhtml+xml" />
     <item id="wide-table" href="wide-table.xhtml" media-type="application/xhtml+xml" />
@@ -51,5 +52,6 @@
     <itemref idref="multi-level-neutrals" />
     <itemref idref="mixed-callouts" />
     <itemref idref="midband-surfaces" />
+    <itemref idref="reader-theme" />
   </spine>
 </package>

@@ -15,6 +15,10 @@ class Themes {
   _overrides: Record<string, { value: string; priority: boolean }> | undefined
   _current: string | undefined
   _injected: string[] | undefined
+  private originalOverrides = new WeakMap<
+    Contents,
+    Map<string, { value: string; priority: string }>
+  >()
 
   constructor(rendition: Rendition) {
     this.rendition = rendition
@@ -30,10 +34,7 @@ class Themes {
     this._injected = []
     this.rendition.hooks.preparePagination.register(
       (context: PaginationLifecycleContext) =>
-        this.inject(
-          context.contents,
-          context.purpose !== 'layout-measurement',
-        ),
+        this.inject(context.contents, context.purpose !== 'layout-measurement'),
     )
     this.rendition.hooks.preparePagination.register(
       (context: PaginationLifecycleContext) => this.overrides(context.contents),
@@ -116,10 +117,7 @@ class Themes {
    */
   registerCss(name: string, css: string): void {
     this._themes![name] = { serialized: css }
-    if (
-      this._injected!.includes(name) ||
-      name === 'default'
-    ) {
+    if (this._injected!.includes(name) || name === 'default') {
       this.update(name)
     }
   }
@@ -132,10 +130,7 @@ class Themes {
   registerUrl(name: string, input: string): void {
     const url = new Url(input)
     this._themes![name] = { url: url.toString() }
-    if (
-      this._injected!.includes(name) ||
-      name === 'default'
-    ) {
+    if (this._injected!.includes(name) || name === 'default') {
       this.update(name)
     }
   }
@@ -150,10 +145,7 @@ class Themes {
     rules: Record<string, Record<string, string>>,
   ): void {
     this._themes![name] = { rules: rules }
-    if (
-      this._injected!.includes(name) ||
-      name === 'default'
-    ) {
+    if (this._injected!.includes(name) || name === 'default') {
       this.update(name)
     }
   }
@@ -196,10 +188,7 @@ class Themes {
    * CSS but must not grow the live rendition's bookkeeping list once per
    * measured chapter.
    */
-  async inject(
-    contents: Contents,
-    trackInjection = true,
-  ): Promise<void> {
+  async inject(contents: Contents, trackInjection = true): Promise<void> {
     const links: string[] = []
     const themes = this._themes
     let theme
@@ -269,7 +258,8 @@ class Themes {
     }
 
     contents.forEach((content: Contents) => {
-      content.css(
+      this.applyOverride(
+        content,
         name,
         this._overrides![name]!.value,
         this._overrides![name]!.priority,
@@ -278,13 +268,45 @@ class Themes {
   }
 
   removeOverride(name: string): void {
+    if (!Object.prototype.hasOwnProperty.call(this._overrides, name)) return
     const contents = this.rendition!.getContents()
 
     delete this._overrides![name]
 
     contents.forEach((content: Contents) => {
-      content.css(name)
+      const originals = this.originalOverrides.get(content)
+      const original = originals?.get(name)
+      // Never remove authored inline paint from a Contents that did not receive
+      // this override. In particular, enabling Adaptive must be non-destructive.
+      if (!original) return
+      if (original.value) {
+        content.css(name, original.value, original.priority === 'important')
+      } else {
+        content.css(name)
+      }
+      originals!.delete(name)
     })
+  }
+
+  private applyOverride(
+    contents: Contents,
+    name: string,
+    value: string,
+    priority: boolean,
+  ): void {
+    let originals = this.originalOverrides.get(contents)
+    if (!originals) {
+      originals = new Map()
+      this.originalOverrides.set(contents, originals)
+    }
+    if (!originals.has(name)) {
+      const style = (contents.content || contents.document?.body)?.style
+      originals.set(name, {
+        value: style?.getPropertyValue(name) ?? '',
+        priority: style?.getPropertyPriority(name) ?? '',
+      })
+    }
+    contents.css(name, value, priority)
   }
 
   /**
@@ -296,7 +318,12 @@ class Themes {
 
     for (const rule in overrides) {
       if (Object.prototype.hasOwnProperty.call(overrides, rule)) {
-        contents.css(rule, overrides[rule]!.value, overrides[rule]!.priority)
+        this.applyOverride(
+          contents,
+          rule,
+          overrides[rule]!.value,
+          overrides[rule]!.priority,
+        )
       }
     }
   }

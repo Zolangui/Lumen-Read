@@ -5,39 +5,143 @@
     "patches/**",
     "scripts/loaders/**",
     "scripts/reader-minimizers.js",
+    "scripts/build-reader-bundle.js",
+    "scripts/reader-output-prefetch.js",
+    "tsconfig*.json",
+    ".eslintrc*",
+    ".eslintignore",
+    "packages/*/package.json",
+    "packages/*/tsconfig*.json",
+    "packages/internal/src/**",
+    "packages/tailwind/src/**",
     "packages/epub-engine/src/**",
-    "packages/epubjs/src/**"
+    "packages/epubjs/src/**",
+    "packages/epubjs/types/**"
   ],
+  "globalEnv": ["LUMEN_BUILD_RUNTIME"],
   "pipeline": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", ".next/**"]
+      "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
     },
     "build:export": {
-      "outputs": [".next/**", "out/**"],
+      "outputs": [".next/**", "!.next/cache/**", "out/**"],
+      "inputs": [
+        "src/**",
+        "locales/**",
+        "**/*.ts",
+        "**/*.tsx",
+        "!test/**",
+        "!vitest.config.ts",
+        "!node_modules/**",
+        "!.next/**",
+        "!out/**",
+        "public/**",
+        "next-env.d.ts",
+        "package.json",
+        "next.config.js",
+        "postcss.config.js",
+        "tailwind.config.js",
+        "tsconfig.json",
+        "sentry.*.config.js",
+        ".eslintrc*"
+      ],
+      "dotEnv": [
+        ".env.production.local",
+        ".env.local",
+        ".env.production",
+        ".env"
+      ],
       "env": [
         "FAST_BUILD",
         "SKIP_SENTRY",
         "NEXT_PUBLIC_IS_EXPORT",
         "NEXT_PUBLIC_LUMEN_PRESENTATION_TEST",
-        "ANALYZE"
+        "ANALYZE",
+        "DOCKER",
+        "NODE_ENV",
+        "NODE_OPTIONS"
       ]
     },
     "build:export:bundle": {
-      "outputs": [".next/**", "out/**"],
+      "outputs": ["out/**"],
+      "inputs": [
+        "src/**",
+        "locales/**",
+        "**/*.ts",
+        "**/*.tsx",
+        "!test/**",
+        "!vitest.config.ts",
+        "!node_modules/**",
+        "!.next/**",
+        "!out/**",
+        "public/**",
+        "next-env.d.ts",
+        "package.json",
+        "next.config.js",
+        "postcss.config.js",
+        "tailwind.config.js",
+        "tsconfig.json",
+        "sentry.*.config.js",
+        ".eslintrc*"
+      ],
+      "dotEnv": [
+        ".env.production.local",
+        ".env.local",
+        ".env.production",
+        ".env"
+      ],
       "env": [
         "FAST_BUILD",
         "SKIP_SENTRY",
         "NEXT_PUBLIC_IS_EXPORT",
         "SKIP_BUILD_VALIDATION",
         "NEXT_PUBLIC_LUMEN_PRESENTATION_TEST",
-        "ANALYZE"
+        "ANALYZE",
+        "DOCKER",
+        "NODE_ENV",
+        "NODE_OPTIONS"
       ]
     },
     "typecheck": {
+      "inputs": [
+        "**/*.ts",
+        "**/*.tsx",
+        "!test/**",
+        "!vitest.config.ts",
+        "!node_modules/**",
+        "!.next/**",
+        "!out/**",
+        "next-env.d.ts",
+        "package.json",
+        "tsconfig.json"
+      ],
       "outputs": []
     },
     "lint": {
+      "inputs": [
+        "src/**",
+        "locales/**",
+        "package.json",
+        ".eslintrc*",
+        ".eslintignore",
+        "next.config.js",
+        "tsconfig.json"
+      ],
+      "dotEnv": [
+        ".env.production.local",
+        ".env.local",
+        ".env.production",
+        ".env"
+      ],
+      "env": [
+        "ANALYZE",
+        "DOCKER",
+        "FAST_BUILD",
+        "SKIP_SENTRY",
+        "NODE_ENV",
+        "NODE_OPTIONS"
+      ],
       "outputs": []
     },
     "dev": {}

@@ -1,17 +1,20 @@
 /* eslint-disable import/order */
 const path = require('path')
-
-const { withSentryConfig } = require('@sentry/nextjs')
-const withBundleAnalyzer = require('@next/bundle-analyzer')({
-  enabled: process.env.ANALYZE === 'true',
-})
+const os = require('os')
 
 const IS_EXPORT = process.env.NEXT_PUBLIC_IS_EXPORT === 'true'
 
-const withPWA = require('next-pwa')({
-  dest: 'public',
-  disable: IS_EXPORT,
-})
+// Disabled plugins still load their dependency trees on require(). In particular
+// next-pwa eagerly loads Workbox/Babel/Webpack although export never uses them.
+// Avoid that cost in the CLI, worker config loads and Webpack cache snapshots.
+const identity = (config) => config
+const withBundleAnalyzer =
+  process.env.ANALYZE === 'true'
+    ? require('@next/bundle-analyzer')({ enabled: true })
+    : identity
+const withPWA = IS_EXPORT
+  ? identity
+  : require('next-pwa')({ dest: 'public', disable: false })
 const withTM = require('next-transpile-modules')([
   '@flow/internal',
   '@flow/epubjs',
@@ -53,6 +56,15 @@ let config = {
   swcMinify: false, // Use Terser instead of SWC (Fixes Zod v4 mangling bug in Next.js 12)
   compress: process.env.FAST_BUILD !== 'true', // Disable gzip for fast builds
   productionBrowserSourceMaps: false, // Disable for faster builds
+  // Only four static pages are exported. Next 12 otherwise starts CPU-count
+  // minus one workers, each loading the heavy reader/AI server modules.
+  // Static extensions need no Node deployment file traces. Docker/web keep
+  // their existing tracing and worker settings.
+  ...(IS_EXPORT &&
+    !IS_DOCKER && {
+      outputFileTracing: false,
+      experimental: { cpus: Math.max(1, Math.min(3, os.cpus().length - 1)) },
+    }),
   typescript: {
     ignoreBuildErrors: shouldSkipBuildValidation, // Release checks run in parallel
   },
@@ -61,6 +73,12 @@ let config = {
   },
   pageExtensions: ['ts', 'tsx'],
   webpack(config, { dev, isServer }) {
+    // Static extensions have no Edge server deployment. Even an empty Edge
+    // compiler otherwise snapshots and serializes the full Next config graph.
+    // Keep compiling/validating it, but don't persist its unused cache.
+    if (IS_EXPORT && !IS_DOCKER && config.name === 'edge-server') {
+      config.cache = false
+    }
     if (IS_EXPORT && !isServer) {
       config.module.rules.push({
         test: /[\\/]zod[\\/]v4[\\/]core[\\/](?:util|doc)\.(?:js|cjs)$/,
@@ -138,9 +156,10 @@ const dev = base
 const docker = base
 
 // Only enable Sentry if not skipped
-const shouldEnableSentry = !IS_EXPORT && process.env.SKIP_SENTRY !== 'true'
+const shouldEnableSentry =
+  !IS_DEV && !IS_DOCKER && !IS_EXPORT && process.env.SKIP_SENTRY !== 'true'
 const prod = shouldEnableSentry
-  ? withSentryConfig(
+  ? require('@sentry/nextjs').withSentryConfig(
       base,
       // Make sure adding Sentry options is the last code to run before exporting, to
       // ensure that your source maps include changes from all other Webpack plugins

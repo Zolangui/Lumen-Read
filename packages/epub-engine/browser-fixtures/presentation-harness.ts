@@ -1,3 +1,4 @@
+import { runReaderThemeFixture } from '../../../apps/reader/test/browser-fixtures/reader-theme'
 import ePub, {
   MAX_PRESENTATION_HEALTH_ELEMENTS,
   LumenPresentationEngine,
@@ -18,6 +19,7 @@ import ePub, {
 
 const CANVAS_COLOR = '#111827'
 type FixtureCase =
+  | 'reader-theme'
   | 'pink-callout'
   | 'wide-table'
   | 'author-theme'
@@ -49,6 +51,7 @@ const requestedSpineIndex = Number.parseInt(
   10,
 )
 const TEST_CASE: FixtureCase =
+  requestedCase === 'reader-theme' ||
   requestedCase === 'wide-table' ||
   requestedCase === 'author-theme' ||
   requestedCase === 'dark-foreground' ||
@@ -3017,6 +3020,10 @@ async function main(): Promise<void> {
   let adaptive: RenderedFixture | undefined
   let rollback: RenderedFixture | undefined
   try {
+    if (TEST_CASE === 'reader-theme') {
+      await runReaderThemeFixture()
+      return
+    }
     if (
       TEST_CASE === 'private-dark-audit' ||
       TEST_CASE === 'private-light-audit'

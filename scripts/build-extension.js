@@ -1,8 +1,13 @@
 const { execSync } = require('child_process')
 const path = require('path')
+const { performance } = require('perf_hooks')
 
 const fs = require('fs-extra')
 
+const {
+  copyHardenedJavaScript,
+  removeWebpackFunctionFallbacks,
+} = require('./extension-csp')
 const {
   normalizePackagedAssets,
   verifyExtensionOutput,
@@ -22,52 +27,6 @@ const readerDir = path.join(rootDir, 'apps', 'reader')
 const distDir = path.join(extensionDir, 'dist')
 const outDir = path.join(readerDir, 'out')
 const manifestsDir = path.join(extensionDir, 'manifests')
-
-async function removeWebpackFunctionFallbacks(directory) {
-  const entries = await fs.readdir(directory, { withFileTypes: true })
-  let updatedFiles = 0
-
-  for (const entry of entries) {
-    const filePath = path.join(directory, entry.name)
-    if (entry.isDirectory()) {
-      updatedFiles += await removeWebpackFunctionFallbacks(filePath)
-      continue
-    }
-    if (!entry.isFile() || !/\.js$/i.test(entry.name)) continue
-
-    const content = await fs.readFile(filePath, 'utf8')
-    // Webpack's legacy fallback for the global object uses Function(), which
-    // AMO classifies as eval even though modern extension contexts expose
-    // globalThis. Replacing only this generated fallback preserves the runtime
-    // behavior without enabling dynamic code execution.
-    const hardened = content
-      .replace(
-        /return this\|\|new Function\((['"])return this\1\)\(\)/g,
-        'return this||globalThis',
-      )
-      // Core-JS and Lodash retain this fallback for browsers without globalThis.
-      // Firefox 128+ has globalThis, so it can be made CSP-safe at build time.
-      .replace(/Function\((['"])return this\1\)\(\)/g, 'globalThis')
-      // Browserify's setImmediate shim accepts string callbacks for legacy
-      // browsers. String callbacks are incompatible with extension CSP and are
-      // not used by Lumen; preserve function callbacks while safely ignoring the
-      // obsolete string form.
-      .replace(/new Function\(""\+([A-Za-z_$][\w$]*)\)/g, '() => {}')
-      // Optional Node-only fallbacks bundled by protobuf/vm dependencies. They
-      // cannot run under the extension CSP and are never needed by browser code.
-      .replaceAll('eval("quire".replace(/^/,"re"))', '(() => undefined)')
-      .replace(
-        /eval\(this\.code\)/g,
-        '(() => { throw new Error("Dynamic script execution is disabled") })()',
-      )
-    if (hardened !== content) {
-      await fs.writeFile(filePath, hardened, 'utf8')
-      updatedFiles += 1
-    }
-  }
-
-  return updatedFiles
-}
 
 async function removeLegacyPolyfills(directory) {
   const entries = await fs.readdir(directory, { withFileTypes: true })
@@ -132,10 +91,19 @@ async function verifyManifestResources(directory) {
 async function build() {
   try {
     const startTime = Date.now()
+    let phaseStart = performance.now()
+    const finishPhase = (name) => {
+      const now = performance.now()
+      console.log(
+        `[build timing] ${name}: ${((now - phaseStart) / 1000).toFixed(2)}s`,
+      )
+      phaseStart = now
+    }
 
     // 1. Clean the dist directory
     console.log(`Cleaning ${distDir}...`)
     await fs.remove(distDir)
+    finishPhase('Clean output')
 
     // 1.5 Generate CSP-safe wllama worker + wasm assets (for Firefox MV3).
     // These live under apps/reader/public/wasm so `next export` can include them in `out/wasm`.
@@ -152,6 +120,7 @@ async function build() {
         `Failed to generate required local-AI assets: ${e?.message || e}`,
       )
     }
+    finishPhase('Local AI assets')
 
     // 2. Build the static reader export. Release builds preserve production
     // output while lint and type checks run in parallel with the bundle.
@@ -171,8 +140,10 @@ async function build() {
         SKIP_SENTRY: skipSentry ? 'true' : 'false',
         FAST_BUILD: fastBuild ? 'true' : 'false',
         NEXT_PUBLIC_IS_EXPORT: 'true',
+        LUMEN_BUILD_RUNTIME: `${process.version}|${process.platform}|${process.arch}`,
       },
     })
+    finishPhase('Reader bundle + quality gates (including cache)')
 
     // 3. Create the dist directory
     await fs.ensureDir(distDir)
@@ -186,14 +157,23 @@ async function build() {
 
     // 4. Copy files
     // Copy static files first (bulk copy)
+    const includeReaderAsset = (source) =>
+      path.dirname(source) !== outDir ||
+      !/^(?:sw\.js|workbox-[\w-]+\.js)(?:\.map)?$/i.test(path.basename(source))
     await fs.copy(outDir, distDir, {
       // Disabled PWA generation must not leave old web-build assets in releases.
-      filter: (source) =>
-        path.dirname(source) !== outDir ||
-        !/^(?:sw\.js|workbox-[\w-]+\.js)(?:\.map)?$/i.test(
-          path.basename(source),
-        ),
+      filter: (source) => {
+        if (!includeReaderAsset(source)) return false
+        // Copy directories/symlinks/non-JS normally. Regular JS files are
+        // written once by the bounded CSP-aware pass below.
+        return !/\.js$/i.test(source) || !fs.lstatSync(source).isFile()
+      },
     })
+    const copiedHardenedFiles = await copyHardenedJavaScript(
+      outDir,
+      distDir,
+      includeReaderAsset,
+    )
 
     // Overwrite specific files in parallel
     await Promise.all([
@@ -235,13 +215,16 @@ async function build() {
         path.join(distDir, 'wasm', 'wllama-multi.wasm'),
       ),
     ])
+    finishPhase('Copy packaged assets')
 
-    const hardenedFiles = await removeWebpackFunctionFallbacks(distDir)
+    const hardenedFiles =
+      copiedHardenedFiles + (await removeWebpackFunctionFallbacks(distDir))
     if (hardenedFiles) {
       console.log(
         `Removed legacy Function() fallbacks from ${hardenedFiles} bundle file(s).`,
       )
     }
+    finishPhase('CSP hardening')
 
     const removedPolyfills = await removeLegacyPolyfills(distDir)
     if (removedPolyfills) {
@@ -249,6 +232,7 @@ async function build() {
         `Removed ${removedPolyfills} legacy nomodule polyfill file(s).`,
       )
     }
+    finishPhase('Remove legacy polyfills')
 
     // 5. Fix for Chrome's restrictions on filenames starting with _
     if (browser === 'chrome') {
@@ -300,6 +284,7 @@ async function build() {
         console.log('Deleted _.html file.')
       }
     }
+    finishPhase('Browser-specific asset paths')
 
     normalizePackagedAssets(distDir)
     await verifyManifestResources(distDir)
@@ -309,6 +294,7 @@ async function build() {
         require('../apps/extension/package.json').version,
       )
     }
+    finishPhase('Normalize + verify release output')
 
     const duration = ((Date.now() - startTime) / 1000).toFixed(2)
     console.log(

@@ -4,9 +4,9 @@
   "scripts": {
     "dev": "cross-env RECOIL_DUPLICATE_ATOM_KEY_CHECKING_ENABLED=false next dev -p 7127",
     "build": "next build",
-    "build:export": "cross-env NEXT_PUBLIC_IS_EXPORT=true next build && cross-env NEXT_PUBLIC_IS_EXPORT=true next export",
-    "build:export:bundle": "cross-env NEXT_PUBLIC_IS_EXPORT=true SKIP_BUILD_VALIDATION=true next build && cross-env NEXT_PUBLIC_IS_EXPORT=true next export",
-    "typecheck": "tsc --noEmit --incremental false",
+    "build:export": "cross-env NEXT_PUBLIC_IS_EXPORT=true node ../../scripts/build-reader-bundle.js",
+    "build:export:bundle": "cross-env NEXT_PUBLIC_IS_EXPORT=true SKIP_BUILD_VALIDATION=true node ../../scripts/build-reader-bundle.js",
+    "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile .next/cache/typecheck/reader.tsbuildinfo",
     "analyze": "cross-env ANALYZE=true next build",
     "start": "next start",
     "lint": "next lint"
