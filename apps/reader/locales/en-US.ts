@@ -1,4 +1,6 @@
 export default {
+  'home.import_failed':
+    'Could not import the following files. Check that they are valid EPUBs and that you have enough storage, then try again.',
   'home.title': 'Home',
   'home.share': 'Share',
   'home.download': 'Download',

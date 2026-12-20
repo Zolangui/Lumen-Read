@@ -1,4 +1,6 @@
 export default {
+  'home.import_failed':
+    '次のファイルを読み込めませんでした。有効な EPUB ファイルであることと空き容量を確認して、もう一度お試しください。',
   'home.title': 'ホーム',
   'home.share': '共有',
   'home.download': 'ダウンロード',

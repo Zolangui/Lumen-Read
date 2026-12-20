@@ -155,7 +155,10 @@ const Library: React.FC = () => {
   const handleDownload = async (book: BookRecord) => {
     const fileRecord = await db?.files.get(book.id)
     if (fileRecord) {
-      saveAs(fileRecord.file, `${book.name}.epub`)
+      saveAs(
+        fileRecord.file,
+        /\.epub$/i.test(book.name) ? book.name : `${book.name}.epub`,
+      )
     }
   }
 
@@ -191,11 +194,12 @@ const Library: React.FC = () => {
       <input
         ref={fileInputRef}
         type="file"
-        accept="application/epub+zip,application/epub,application/zip"
+        accept=".epub,.zip,application/epub+zip,application/epub,application/zip"
         className="hidden"
         onChange={(e) => {
-          const files = e.target.files
-          if (files) handleFiles(files)
+          const files = Array.from(e.currentTarget.files ?? [])
+          e.currentTarget.value = ''
+          if (files.length) void handleFiles(files)
         }}
         multiple
       />

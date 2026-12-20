@@ -1,4 +1,6 @@
 export default {
+  'home.import_failed':
+    '无法导入以下文件。请检查 EPUB 文件是否有效以及存储空间是否充足，然后重试。',
   'home.title': '主页',
   'home.share': '分享',
   'home.download': '下载',

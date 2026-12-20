@@ -1,4 +1,6 @@
 export default {
+  'home.import_failed':
+    'Não foi possível importar os arquivos abaixo. Verifique se são EPUBs válidos e se há espaço disponível. Depois, tente novamente.',
   'home.title': 'Início',
   'home.share': 'Compartilhar',
   'home.download': 'Baixar',

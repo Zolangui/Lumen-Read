@@ -3,7 +3,7 @@ import { BackupError, restoreBackup } from '../backup'
 import { db } from '../db'
 import { BookTab, reader } from '../models'
 
-function backupText(key: string): string {
+function importText(key: string): string {
   let locale = 'en-US'
   try {
     locale =
@@ -16,19 +16,24 @@ function backupText(key: string): string {
     string,
     Record<string, string>
   >
-  return (
-    dictionaries[locale]?.[`settings.backup.${key}`] ||
-    dictionaries['en-US'][`settings.backup.${key}`]
-  )
+  return dictionaries[locale]?.[key] || dictionaries['en-US'][key]
+}
+
+export function showEpubImportError(names: string[]) {
+  window.alert([importText('home.import_failed'), ...names].join('\n'))
 }
 
 export function confirmBackupImport() {
-  return window.confirm(backupText('confirm_import'))
+  return window.confirm(importText('settings.backup.confirm_import'))
 }
 
 export function showBackupImportError(error: unknown) {
   window.alert(
-    backupText(`error.${error instanceof BackupError ? error.code : 'failed'}`),
+    importText(
+      `settings.backup.error.${
+        error instanceof BackupError ? error.code : 'failed'
+      }`,
+    ),
   )
 }
 
