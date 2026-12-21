@@ -43,6 +43,9 @@ export const TypographyView: React.FC<PaneViewProps> = () => {
     zoom,
     spread,
     contentWidthPercent,
+    lineLength,
+    columnGap,
+    verticalInset,
   } =
     scope === TypographyScope.Book
       ? {
@@ -180,7 +183,7 @@ export const TypographyView: React.FC<PaneViewProps> = () => {
                 }
               >
                 <option value={RenditionSpread.Auto}>
-                  {t('page_view.double_page')}
+                  {t('page_view.automatic')}
                 </option>
                 <option value={RenditionSpread.None}>
                   {t('page_view.single_page')}
@@ -327,12 +330,47 @@ export const TypographyView: React.FC<PaneViewProps> = () => {
             min={50}
             max={100}
             step={5}
-            value={contentWidthPercent || 90}
+            value={contentWidthPercent ?? 100}
             onChange={(v) => {
               setTypography('contentWidthPercent', v || undefined)
             }}
             placeholder={t('default')}
           />
+
+          {(
+            [
+              ['lineLength', t('line_length'), [60, 70, 80], ''],
+              [
+                'verticalInset',
+                t('vertical_inset'),
+                [8, 16, 24, 32, 48],
+                ' px',
+              ],
+              ['columnGap', t('column_gap'), [24, 40, 56, 72, 88], ' px'],
+            ] as const
+          ).map(([field, label, choices, unit]) => (
+            <label
+              key={field}
+              className="block text-xs font-medium text-gray-500 dark:text-gray-400"
+            >
+              {label}
+              <select
+                value={{ lineLength, verticalInset, columnGap }[field] ?? 0}
+                onChange={(event) =>
+                  setTypography(field, Number(event.target.value))
+                }
+                className="focus:ring-primary focus:border-primary mt-1 block w-full rounded-md border-gray-300 bg-gray-100 px-3 py-2 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+              >
+                <option value={0}>{t('default')}</option>
+                {choices.map((choice) => (
+                  <option key={choice} value={choice}>
+                    {choice}
+                    {unit}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
 
           {/* Zoom */}
           <NumberField

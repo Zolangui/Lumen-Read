@@ -191,6 +191,9 @@ function validateTypography(value: unknown): void {
     'lineHeight',
     'zoom',
     'contentWidthPercent',
+    'lineLength',
+    'columnGap',
+    'verticalInset',
   ])
     if (value[field] !== undefined && !finite(value[field])) invalid()
   if (
@@ -233,6 +236,9 @@ function safePreferences(raw: unknown): Record<string, string> {
         'spread',
         'zoom',
         'contentWidthPercent',
+        'lineLength',
+        'columnGap',
+        'verticalInset',
       ]
       if (Object.keys(value).some((field) => !allowed.includes(field)))
         invalid()
@@ -244,6 +250,9 @@ function safePreferences(raw: unknown): Record<string, string> {
         'lineHeight',
         'zoom',
         'contentWidthPercent',
+        'lineLength',
+        'columnGap',
+        'verticalInset',
       ])
         if (value[field] !== undefined && !finite(value[field])) invalid()
       if (

@@ -63,6 +63,8 @@ export const Layout: React.FC<{ children?: React.ReactNode }> = ({
   useColorScheme()
   const { toggleZenMode } = useZenModeHandler()
   const [isZenMode] = useZenMode()
+  const { focusedTab } = useReaderSnapshot()
+  const immersive = isZenMode && focusedTab?.isBook
   const [ready, setReady] = useState(false)
   const [showZenHint, setShowZenHint] = useState(false)
   const setAction = useSetAction()
@@ -70,7 +72,10 @@ export const Layout: React.FC<{ children?: React.ReactNode }> = ({
   const t = useTranslation()
 
   useEffect(() => {
-    if (isZenMode) setShowZenHint(true)
+    if (!isZenMode) return
+    setShowZenHint(true)
+    const timer = window.setTimeout(() => setShowZenHint(false), 3500)
+    return () => window.clearTimeout(timer)
   }, [isZenMode])
 
   useEffect(() => {
@@ -82,13 +87,13 @@ export const Layout: React.FC<{ children?: React.ReactNode }> = ({
   return (
     <ReadingTrackerProvider>
       <div id="layout" className="select-none">
-        <SplitView>
-          {!isZenMode && mobile === false && <ActivityBar />}
-          {!isZenMode && mobile === true && <NavigationBar />}
-          {!isZenMode && ready && <SideBar />}
+        <SplitView className={immersive ? 'zen-layout' : undefined}>
+          {mobile === false && <ActivityBar />}
+          {mobile === true && <NavigationBar />}
+          {ready && <SideBar />}
           {ready && <Reader>{children}</Reader>}
         </SplitView>
-        {isZenMode && showZenHint && (
+        {immersive && showZenHint && (
           <div className="fixed inset-x-0 top-3 z-50 flex justify-center px-4">
             <div className="flex items-center gap-3 rounded-full bg-black/70 px-4 py-2 text-xs font-medium text-white shadow-lg backdrop-blur">
               <span>{t('zen.exit_hint')}</span>

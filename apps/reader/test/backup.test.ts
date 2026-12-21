@@ -61,7 +61,14 @@ function book(id: string): BookRecord {
         color: 'yellow',
       },
     ],
-    configuration: { typography: { fontSize: '20px' } },
+    configuration: {
+      typography: {
+        fontSize: '20px',
+        lineLength: 70,
+        verticalInset: 16,
+        columnGap: 40,
+      },
+    },
     chatSessions: [
       {
         id: 'conversation',
@@ -258,7 +265,13 @@ describe('local library backups', () => {
     const storage = memoryStorage()
     storage.setItem(
       'settings',
-      JSON.stringify({ locale: 'pt-BR', fontSize: '22px' }),
+      JSON.stringify({
+        locale: 'pt-BR',
+        fontSize: '22px',
+        lineLength: 60,
+        verticalInset: 24,
+        columnGap: 56,
+      }),
     )
     storage.setItem('literal-color-scheme', JSON.stringify('dark'))
     storage.setItem(

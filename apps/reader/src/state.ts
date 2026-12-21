@@ -57,6 +57,9 @@ export interface TypographyConfiguration {
   spread?: RenditionSpread
   zoom?: number
   contentWidthPercent?: number
+  lineLength?: number
+  columnGap?: number
+  verticalInset?: number
 }
 
 interface ThemeConfiguration {

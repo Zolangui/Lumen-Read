@@ -1,3 +1,44 @@
+/* Preserve the mounted reader and its live iframe when entering Zen. */
+.zen-layout > .SplitViewContainer > :not(.Reader) {
+  display: none !important;
+}
+
+[data-immersive] > .reader-controls {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 31;
+  opacity: 0;
+  pointer-events: none;
+  background: inherit;
+  transition: opacity 160ms ease;
+}
+
+[data-immersive][data-revealed] > .reader-controls,
+[data-immersive] > .reader-controls:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@supports selector(:has(:focus-visible)) {
+  [data-immersive]:not([data-revealed]) > .reader-controls:focus-within:not(:has(:focus-visible)):not(:hover) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+@media (hover: hover) {
+  [data-immersive] > .reader-controls:hover {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-immersive] > .reader-controls {
+    transition: none;
+  }
+}
+
 /* Vendored Google Fonts assets and licenses: public/fonts/README.md. */
 @font-face {
   font-family: 'Inter';

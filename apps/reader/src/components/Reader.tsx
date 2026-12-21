@@ -21,7 +21,7 @@ import {
   type PaginationLifecycleContext,
   type Rendition,
 } from '@flow/epubjs'
-import { navbarState, useSettings } from '@flow/reader/state'
+import { navbarState, useSettings, useZenMode } from '@flow/reader/state'
 
 import { db } from '../db'
 import { handleFiles } from '../file'
@@ -35,6 +35,7 @@ import {
   useSync,
   useTypography,
   useTranslation,
+  useZenModeHandler,
 } from '../hooks'
 import {
   dismissAdaptivePill,
@@ -51,6 +52,7 @@ import {
 } from '../lib/development-presentation'
 import { applyLegacyDarkRepair } from '../lib/legacy-dark-repair'
 import { applyReaderTheme } from '../lib/reader-theme'
+import { readingFrame } from '../lib/reading-frame'
 import { BookTab, reader, useReaderSnapshot } from '../models'
 import { isTouchScreen } from '../platform'
 import { updateCustomStyle } from '../styles'
@@ -229,12 +231,30 @@ function BookPane({ tab, onMouseDown, active }: BookPaneProps) {
   > | null>(null)
   const citationHighlightCfiRef = useRef<string | null>(null)
   const typography = useTypography(tab)
+  const [zen] = useZenMode()
+  const { toggleZenMode } = useZenModeHandler({ listen: false })
+  const paneRef = useRef<HTMLDivElement>(null)
+  const [paneWidth, setPaneWidth] = useState(0)
+  useLayoutEffect(() => {
+    const pane = paneRef.current
+    if (!active || !pane) return
+    const measure = () => {
+      if (pane.clientWidth) setPaneWidth(pane.clientWidth)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(pane)
+    return () => observer.disconnect()
+  }, [active])
   // Keep the Atlas dependency limited to properties that actually change CSS
   // pagination. `book` updates on every relocation, so depending on the full
   // typography object would otherwise cancel a valid background measurement.
   const layoutAtlasTypography = useMemo(
     () => ({
       contentWidthPercent: typography.contentWidthPercent,
+      lineLength: typography.lineLength,
+      verticalInset: typography.verticalInset,
+      columnGap: typography.columnGap,
       fontFamily: typography.fontFamily,
       fontSize: typography.fontSize,
       fontWeight: typography.fontWeight,
@@ -244,6 +264,9 @@ function BookPane({ tab, onMouseDown, active }: BookPaneProps) {
     }),
     [
       typography.contentWidthPercent,
+      typography.lineLength,
+      typography.verticalInset,
+      typography.columnGap,
       typography.fontFamily,
       typography.fontSize,
       typography.fontWeight,
@@ -298,6 +321,11 @@ function BookPane({ tab, onMouseDown, active }: BookPaneProps) {
     canonicalIndexState,
     layoutAtlasNavigationEpoch,
   } = useSnapshot(tab)
+  const frame = readingFrame(
+    paneWidth,
+    typography,
+    rendition?.manager?.layout?.name === 'pre-paginated',
+  )
   const [restoringPosition, setRestoringPosition] = useState(false)
   const [layoutAtlasViewport, setLayoutAtlasViewport] = useState<{
     width: number
@@ -1100,8 +1128,13 @@ function BookPane({ tab, onMouseDown, active }: BookPaneProps) {
      * then call {@link updateCustomStyle} to update custom style
      * according to the latest layout
      */
-    rendition?.spread(typography.spread ?? RenditionSpread.Auto)
-  }, [typography.spread, rendition])
+    const engine = tab.rendition
+    if (!engine || !rendition) return
+    // The manager is initialized asynchronously. Its gap must agree with
+    // the page-count atlas, which reads this setting before measurement.
+    if (engine.manager) engine.manager.settings.gap = frame.gap
+    engine.spread(typography.spread ?? RenditionSpread.Auto, frame.minSpread)
+  }, [typography.spread, frame.gap, frame.minSpread, rendition, rendered, tab])
 
   useEffect(() => applyCustomStyle(), [applyCustomStyle])
 
@@ -1188,6 +1221,10 @@ function BookPane({ tab, onMouseDown, active }: BookPaneProps) {
   })
 
   useEventListener(iframe, 'keydown', handleKeyDown(tab))
+  useEventListener(iframe, 'keydown', (event) => {
+    if (zen && active && event.key === 'Escape' && !event.defaultPrevented)
+      void toggleZenMode()
+  })
 
   useEventListener(iframe, 'touchstart', (e) => {
     const x0 = e.targetTouches[0]?.clientX ?? 0
@@ -1275,6 +1312,7 @@ function BookPane({ tab, onMouseDown, active }: BookPaneProps) {
       onNext={() => tab.next()}
       onPrev={() => tab.prev()}
       onToc={() => {
+        if (zen) void toggleZenMode()
         setAction('toc')
       }}
       onClose={() => {
@@ -1287,6 +1325,11 @@ function BookPane({ tab, onMouseDown, active }: BookPaneProps) {
         }
       }}
       onMenu={() => {
+        if (zen) {
+          void toggleZenMode()
+          setAction('toc')
+          return
+        }
         setAction((current) => (current ? undefined : 'toc'))
       }}
     />
@@ -1309,11 +1352,15 @@ function BookPane({ tab, onMouseDown, active }: BookPaneProps) {
         bannerVisible={false}
       />
       <div
+        ref={paneRef}
         className={clsx(
           'relative flex h-full w-full flex-1 flex-col items-center',
           restoringPosition && 'invisible',
         )}
-        style={{ backgroundColor }}
+        style={{
+          backgroundColor,
+          paddingBlock: frame.inset ? `min(${frame.inset}px, 12vh)` : undefined,
+        }}
       >
         {DEVELOPMENT_PRESENTATION_TEST_ENABLED && (
           <div
@@ -1405,10 +1452,8 @@ function BookPane({ tab, onMouseDown, active }: BookPaneProps) {
           ref={wrapperRef}
           className="reader-wrapper relative mx-auto h-full"
           style={{
-            width:
-              contentWidthPercent && contentWidthPercent < 100
-                ? `${contentWidthPercent}%`
-                : '100%',
+            width: frame.width ? `${frame.width}px` : '100%',
+            maxWidth: '100%',
           }}
         >
           <div
@@ -1464,6 +1509,8 @@ const ReaderPaneHeader: React.FC<ReaderPaneHeaderProps> = ({
   onMenu,
 }) => {
   const t = useTranslation()
+  const [zen] = useZenMode()
+  const { toggleZenMode } = useZenModeHandler({ listen: false })
   // Truncate title if too long
   const truncatedTitle =
     title && title.length > 40 ? `${title.substring(0, 40)}...` : title
@@ -1473,7 +1520,7 @@ const ReaderPaneHeader: React.FC<ReaderPaneHeaderProps> = ({
 
   return (
     <header className="flex h-12 shrink-0 items-center justify-between border-b border-gray-200 px-4 py-2 dark:border-gray-800">
-      <div className="flex items-center space-x-2">
+      <div className="flex min-w-0 items-center space-x-2 overflow-x-auto">
         <button
           onClick={onMenu}
           className="rounded p-2 text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800"
@@ -1481,14 +1528,17 @@ const ReaderPaneHeader: React.FC<ReaderPaneHeaderProps> = ({
           <span className="material-symbols-outlined text-xl">menu</span>
         </button>
         <button
-          onClick={() => reader.clear()}
+          onClick={() => {
+            if (zen) void toggleZenMode()
+            reader.clear()
+          }}
           className="rounded p-2 text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800"
           title={t('reader.back_to_library')}
         >
           <span className="material-symbols-outlined text-xl">home</span>
         </button>
         {showTabs ? (
-          <div className="flex items-center space-x-2">
+          <div className="flex items-center space-x-2 whitespace-nowrap">
             {tabs.map((tab: any, index: number) => {
               const isSelected = index === selectedTabIndex
               const tabTitle =
@@ -1551,7 +1601,17 @@ const ReaderPaneHeader: React.FC<ReaderPaneHeaderProps> = ({
         )}
       </div>
       <div className="flex-grow"></div>
-      <div className="flex items-center space-x-2">
+      <div className="flex shrink-0 items-center space-x-2">
+        <button
+          type="button"
+          onClick={() => void toggleZenMode()}
+          title={t(zen ? 'zen.exit_action' : 'zen.title')}
+          aria-label={t(zen ? 'zen.exit_action' : 'zen.title')}
+          aria-pressed={zen}
+          className="rounded p-2 text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800"
+        >
+          <span className="material-symbols-outlined">{zen ? 'fullscreen_exit' : 'fullscreen'}</span>
+        </button>
         <button
           onClick={onPrev}
           className="rounded p-2 text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800"
