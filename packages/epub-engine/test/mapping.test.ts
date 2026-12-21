@@ -219,6 +219,20 @@ describe('Mapping', () => {
   })
 
   describe('rangePairToCfiPair()', () => {
+    it('uses an element anchor for textless pages', () => {
+      const mapping = new Mapping(createMockLayout())
+      const doc = document.implementation.createHTMLDocument()
+      doc.body.appendChild(doc.createElement('img'))
+      const start = doc.createRange()
+      start.selectNodeContents(doc.body)
+      const pair = mapping.rangePairToCfiPair('/6/2', {
+        start,
+        end: start.cloneRange(),
+      })
+      expect(pair.start).toBe('epubcfi(/6/2!/4)')
+      expect(pair.end).toBe(pair.start)
+    })
+
     it('should collapse start range to true and end range to false', () => {
       const p = document.createElement('p')
       p.textContent = 'Some text content'

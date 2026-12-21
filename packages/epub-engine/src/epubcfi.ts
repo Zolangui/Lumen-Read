@@ -6,6 +6,26 @@ const TEXT_NODE = 3;
 const _COMMENT_NODE = 8;
 const DOCUMENT_NODE = 9;
 
+// Separators inside assertions belong to the ID or text, including in
+// unescaped CFIs saved by earlier versions of the reader.
+function splitOutsideAssertions(value: string, separator: string): string[] {
+	if (!value.includes("[")) return value.split(separator);
+	const parts: string[] = [];
+	let start = 0;
+	let depth = 0;
+	for (let i = 0; i < value.length; i++) {
+		if (value[i] === "^") i++;
+		else if (value[i] === "[") depth++;
+		else if (value[i] === "]" && depth) depth--;
+		else if (!depth && value[i] === separator) {
+			parts.push(value.slice(start, i));
+			start = i + 1;
+		}
+	}
+	parts.push(value.slice(start));
+	return parts;
+}
+
 /**
 	* Parsing and creation of EpubCFIs: http://www.idpf.org/epub/linking/cfi/epub-cfi.html
 
@@ -155,8 +175,8 @@ class EpubCFI {
 				assertion: null
 			}
 		};
-		const parts = componentStr.split(":");
-		const steps = parts[0]!.split("/");
+		const parts = splitOutsideAssertions(componentStr, ":");
+		const steps = splitOutsideAssertions(parts[0]!, "/");
 		let terminal;
 
 		if(parts.length > 1) {
@@ -180,7 +200,7 @@ class EpubCFI {
 
 		const has_brackets = stepStr.match(/\[(.*)\]/);
 		if(has_brackets && has_brackets[1]){
-			id = has_brackets[1];
+			id = has_brackets[1].replace(/\^([\^[\](),;=])/g, "$1");
 		}
 
 		//-- Check if step is a text node or element
@@ -231,17 +251,17 @@ class EpubCFI {
 
 	getChapterComponent(cfiStr: string): string {
 
-		const indirection = cfiStr.split("!");
+		const indirection = splitOutsideAssertions(cfiStr, "!");
 
 		return indirection[0]!;
 	}
 
 	getPathComponent(cfiStr: string): string | undefined {
 
-		const indirection = cfiStr.split("!");
+		const indirection = splitOutsideAssertions(cfiStr, "!");
 
 		if(indirection[1]) {
-			const ranges = indirection[1].split(",");
+			const ranges = splitOutsideAssertions(indirection[1], ",");
 			return ranges[0];
 		}
 		return undefined;
@@ -249,7 +269,7 @@ class EpubCFI {
 
 	getRange(cfiStr: string): [string, string] | false {
 
-		const ranges = cfiStr.split(",");
+		const ranges = splitOutsideAssertions(cfiStr, ",");
 
 		if(ranges.length === 3){
 			return [
@@ -262,7 +282,7 @@ class EpubCFI {
 	}
 
 	getCharecterOffsetComponent(cfiStr: string): string {
-		const splitStr = cfiStr.split(":");
+		const splitStr = splitOutsideAssertions(cfiStr, ":");
 		return splitStr[1] || "";
 	}
 
@@ -283,7 +303,7 @@ class EpubCFI {
 			}
 
 			if(part.id) {
-				segment += "[" + part.id + "]";
+				segment += "[" + part.id.replace(/[\^[\](),;=]/g, "^$&") + "]";
 			}
 
 			return segment;
@@ -890,7 +910,7 @@ class EpubCFI {
 		let container;
 		let xpath;
 
-		if(!ignoreClass && typeof doc.evaluate !== "undefined") {
+		if(!ignoreClass && typeof doc.evaluate !== "undefined" && !steps.some(step => step.id?.includes("'"))) {
 			xpath = this.stepsToXpath(steps);
 			container = doc.evaluate(xpath, doc, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue ?? undefined;
 		} else if(ignoreClass) {

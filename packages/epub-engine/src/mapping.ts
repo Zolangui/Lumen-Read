@@ -834,8 +834,14 @@ class Mapping {
 		startRange.collapse(true);
 		endRange.collapse(false);
 
-		const startCfi = new EpubCFI(startRange, cfiBase).toString();
-		const endCfi = new EpubCFI(endRange, cfiBase).toString();
+		// Textless sections fall back to a body range. An element offset
+		// would produce a text step pointing to a nonexistent child.
+		const anchor = (range: Range) => {
+			const node = range.startContainer;
+			return node.nodeType === 1 && !node.textContent?.trim() ? node : range;
+		};
+		const startCfi = new EpubCFI(anchor(startRange), cfiBase).toString();
+		const endCfi = new EpubCFI(anchor(endRange), cfiBase).toString();
 
 		return {
 			start: startCfi,

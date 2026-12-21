@@ -501,9 +501,10 @@ export function isCurrentCanonicalLocationIndexRecord(
     return false
   }
 
-  return record.models.every((model, index) => {
+  return Array.from(record.models).every((model, index) => {
     const section = record.index.sections[index]
     return (
+      !!model &&
       model.canonicalModelVersion === CANONICAL_MODEL_VERSION &&
       Number.isInteger(model.spineIndex) &&
       model.spineIndex >= 0 &&

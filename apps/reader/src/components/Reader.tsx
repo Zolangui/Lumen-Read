@@ -330,6 +330,16 @@ function BookPane({ tab, onMouseDown, active }: BookPaneProps) {
     }
   }, [rendition])
 
+  const previousTypography = useRef(layoutAtlasTypography)
+  useEffect(() => {
+    const changed = previousTypography.current !== layoutAtlasTypography
+    previousTypography.current = layoutAtlasTypography
+    if (changed && active && rendered && !restoringPosition && rendition) {
+      // Capture the old text anchor before spread and CSS change the page breaks.
+      rendition.reanchorAfterTypographyChange(tab.readingLocationCfi)
+    }
+  }, [active, rendered, restoringPosition, rendition, tab, layoutAtlasTypography])
+
   // Publication revision for per-book pill dismissal state. Resolved lazily:
   // the file record may not exist yet when the tab mounts, so retry once the
   // book has rendered instead of giving up and hiding the pill forever.

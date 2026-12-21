@@ -314,7 +314,11 @@ function positionFromRange(
  */
 class CanonicalLocations {
   private positionCache: CachedCanonicalSection | undefined
-  private positionLoads = new Map<number, Promise<CachedCanonicalSection>>()
+  private positionLoads = new Map<number, {
+    result: Promise<CachedCanonicalSection>
+    controller?: AbortController
+    readers: number
+  }>()
 
   constructor(
     private readonly spine: Spine,
@@ -356,26 +360,50 @@ class CanonicalLocations {
       throw new Error('Canonical positions require an indexed spine section')
     }
 
-    let pending = this.positionLoads.get(section.index)
+    const spineIndex = section.index
+    let pending = this.positionLoads.get(spineIndex)
     if (!pending) {
-      const spineIndex = section.index
-      pending = (async () => {
-        const source = await section.loadSource(this.request, signal)
-        throwIfAborted(signal)
-        const content = this.contentFromSource(section, source)
-        const cached = { spineIndex: content.model.spineIndex, source, content }
-        this.positionCache = cached
-        return cached
-      })().finally(() => {
+      const controller = signal ? new AbortController() : undefined
+      const result = section.loadSource(this.request, controller?.signal)
+        .then((source) => {
+          throwIfAborted(controller?.signal)
+          const content = this.contentFromSource(section, source)
+          const cached = { spineIndex, source, content }
+          // Clearing the cache detaches old reads without breaking their callers.
+          if (this.positionLoads.get(spineIndex) === pending) {
+            this.positionCache = cached
+          }
+          return cached
+        })
+        .finally(() => {
+          if (this.positionLoads.get(spineIndex) === pending) {
+            this.positionLoads.delete(spineIndex)
+          }
+        })
+      pending = { result, controller, readers: 0 }
+      this.positionLoads.set(spineIndex, pending)
+    }
+
+    // Each caller owns its wait. Only the last cancellation stops the shared I/O.
+    pending.readers++
+    let onAbort: (() => void) | undefined
+    try {
+      if (!signal) return await pending.result
+      const cancelled = new Promise<never>((_, reject) => {
+        onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
+        signal.addEventListener('abort', onAbort, { once: true })
+        if (signal.aborted) onAbort()
+      })
+      return await Promise.race([pending.result, cancelled])
+    } finally {
+      if (onAbort) signal?.removeEventListener('abort', onAbort)
+      if (--pending.readers === 0 && signal?.aborted) {
         if (this.positionLoads.get(spineIndex) === pending) {
           this.positionLoads.delete(spineIndex)
         }
-      })
-      this.positionLoads.set(spineIndex, pending)
+        pending.controller?.abort()
+      }
     }
-    const cached = await pending
-    throwIfAborted(signal)
-    return cached
   }
 
   /** Release the optional one-section resolver cache, for example on tab close. */

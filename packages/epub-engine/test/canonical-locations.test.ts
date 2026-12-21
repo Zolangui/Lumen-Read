@@ -50,6 +50,8 @@ describe('CanonicalLocations', () => {
     await book.ready
 
     try {
+      expect(await book.loaded.pageList).toBe(book.pageList)
+      expect(book.pageList).toBeDefined()
       const generated = await book.canonicalLocations.generate({
         markerCodePointInterval: 500,
       })
@@ -332,6 +334,36 @@ describe('CanonicalLocations', () => {
       edge: 'before',
       cfi,
     })
+  })
+
+  it.each([0, 1])('isolates cancellation of caller %i', async (index) => {
+    const section = makeSection(0, 'chapter.xhtml')
+    let release!: (doc: Document) => void
+    const request = vi.fn(() => new Promise<Document>((resolve) => {
+      release = resolve
+    }))
+    const locations = new CanonicalLocations(spineWith(section), request as unknown as RequestFunction)
+    const controllers = [new AbortController(), new AbortController()]
+    const reads = controllers.map(({ signal }) =>
+      locations.positionFromCfi('epubcfi(/6/2!/2/2/1:1)', { signal }),
+    )
+    controllers[index]!.abort()
+    await expect(reads[index]).rejects.toMatchObject({ name: 'AbortError' })
+    release(documentFor('<p>text</p>'))
+    await expect(reads[1 - index]).resolves.toMatchObject({ codePointOffset: 1 })
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not repopulate a cleared cache with a late response', async () => {
+    const section = makeSection(0, 'chapter.xhtml')
+    const request = vi.fn(async () => documentFor('<p>text</p>'))
+    const locations = new CanonicalLocations(spineWith(section), request as unknown as RequestFunction)
+    const cfi = 'epubcfi(/6/2!/2/2/1:1)'
+    const first = locations.positionFromCfi(cfi)
+    locations.clearPositionCache()
+    await first
+    await locations.positionFromCfi(cfi)
+    expect(request).toHaveBeenCalledTimes(2)
   })
 
   it('deduplicates concurrent source loads for positions in the same section', async () => {

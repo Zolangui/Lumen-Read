@@ -64,8 +64,8 @@ describe("PageList", () => {
 			expect(pl.lastPage).toBe(3);
 		});
 
-		it("should calculate totalPages as lastPage - firstPage", () => {
-			expect(pl.totalPages).toBe(2);
+		it("counts entries independently of their labels", () => {
+			expect(pl.totalPages).toBe(3);
 		});
 	});
 
@@ -144,7 +144,7 @@ describe("PageList", () => {
 		it("should set firstPage, lastPage, totalPages correctly", () => {
 			expect(pl.firstPage).toBe(5);
 			expect(pl.lastPage).toBe(15);
-			expect(pl.totalPages).toBe(10);
+			expect(pl.totalPages).toBe(3);
 		});
 	});
 
@@ -197,9 +197,25 @@ describe("PageList", () => {
 		const pl = new PageList(doc);
 
 		it("should round correctly for 0.5", () => {
-			// totalPages = 11 - 1 = 10, 0.5 * 10 = 5
-			expect(pl.pageFromPercentage(0.5)).toBe(5);
+			expect(pl.pageFromPercentage(0)).toBe(1);
+			expect(pl.pageFromPercentage(0.5)).toBe(11);
+			expect(pl.pageFromPercentage(1)).toBe(11);
 		});
+	});
+
+	it("keeps mixed links aligned with publisher labels", () => {
+		const cfi = "epubcfi(/6/2!/4/2/1:7)";
+		const pl = new PageList(makeNavHtml(`<nav epub:type="page-list"><ol>
+			<li><a href="ch#iv">iv</a></li>
+			<li><a href="ch#10">10</a></li>
+			<li><a href="book.opf#${cfi}">11</a></li>
+			<li><a href="ch#12a">12a</a></li>
+		</ol></nav>`));
+		expect(pl.pages).toEqual(["iv", 10, 11, "12a"]);
+		expect(pl.pageFromCfi(cfi)).toBe(11);
+		expect(pl.cfiFromPage(11)).toBe(cfi);
+		expect(pl.cfiFromPage(10)).toBe(-1);
+		expect(pl.pageFromPercentage(1)).toBe("12a");
 	});
 
 	describe("percentageFromPage()", () => {
@@ -207,13 +223,13 @@ describe("PageList", () => {
 			<nav epub:type="page-list">
 				<ol>
 					<li><a href="ch1.html#p1">1</a></li>
+					<li><a href="ch1.html#p6">6</a></li>
 					<li><a href="ch2.html#p11">11</a></li>
 				</ol>
 			</nav>`);
 		const pl = new PageList(doc);
 
 		it("should calculate percentage with 3-decimal rounding", () => {
-			// (6 - 1) / 10 = 0.5
 			expect(pl.percentageFromPage(6)).toBe(0.5);
 		});
 	});

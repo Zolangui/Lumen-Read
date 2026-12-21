@@ -917,6 +917,15 @@ describe('Rendition', () => {
       expect(rendition.reportLocation).toHaveBeenCalled()
     })
 
+    it('restarts anchoring on an explicit typography change after idle', async () => {
+      const { rendition, section } = createRenditionWithManager()
+      rendition._armReanchor(CFI)
+      vi.setSystemTime(Date.now() + 5000)
+      rendition.reanchorAfterTypographyChange(CFI)
+      await vi.advanceTimersByTimeAsync(100)
+      expect(rendition.manager.display).toHaveBeenCalledWith(section, CFI)
+    })
+
     it('does nothing once the re-anchor window has expired', async () => {
       const { rendition } = createRenditionWithManager()
       rendition._armReanchor(CFI)

@@ -8,16 +8,25 @@ import {
 } from './utils/core'
 import type { PageListItem } from './types'
 
+type PageLabel = PageListItem['page']
+
+function pageLabel(text: string): PageLabel {
+  const label = text.trim()
+  const value = Number(label)
+  return Number.isSafeInteger(value) && String(value) === label ? value : label
+}
+
 /**
  * Page List Parser
  * @param {document} [xml]
  */
 class PageList {
-  pages: number[] | undefined
+  pages: PageLabel[] | undefined
+  private locatedPages: PageLabel[] = []
   locations: string[] | undefined
   epubcfi: EpubCFI | undefined
-  firstPage: number
-  lastPage: number
+  firstPage: PageLabel
+  lastPage: PageLabel
   totalPages: number
   toc: Document | undefined
   ncx: Document | undefined
@@ -116,7 +125,7 @@ class PageList {
     const content = qs(item, 'content')
 
     const href = content!.getAttribute('src') ?? ''
-    const page = parseInt(pageText, 10)
+    const page = pageLabel(pageText)
 
     return {
       href: href,
@@ -134,7 +143,7 @@ class PageList {
     const content = qs(item, 'a')!,
       href = content.getAttribute('href') || '',
       text = content.textContent || '',
-      page = parseInt(text),
+      page = pageLabel(text),
       hasCfi = href.includes('epubcfi')
     let split, packageUrl, cfi
 
@@ -162,94 +171,46 @@ class PageList {
    * @param  {array} pageList
    */
   process(pageList: PageListItem[]): void {
-    pageList.forEach((item) => {
-      this.pages!.push(item.page)
+    this.pageList = pageList
+    this.pages = pageList.map((item) => item.page)
+    this.locations = []
+    this.locatedPages = []
+    for (const item of pageList) {
       if (item.cfi) {
-        this.locations!.push(item.cfi)
-      }
-    })
-    this.firstPage = this.pages![0]!
-    this.lastPage = this.pages![this.pages!.length - 1]!
-    this.totalPages = this.lastPage - this.firstPage
-  }
-
-  /**
-   * Get a PageList result from a EpubCFI
-   * @param  {string} cfi EpubCFI String
-   * @return {number} page
-   */
-  pageFromCfi(cfi: string): number {
-    let pg = -1
-
-    // Check if the pageList has not been set yet
-    if (this.locations!.length === 0) {
-      return -1
-    }
-
-    // TODO: check if CFI is valid?
-
-    // check if the cfi is in the location list
-    // var index = this.locations.indexOf(cfi);
-    let index = indexOfSorted(cfi, this.locations!, this.epubcfi!.compare)
-    if (index !== -1) {
-      pg = this.pages![index]!
-    } else {
-      // Otherwise add it to the list of locations
-      // Insert it in the correct position in the locations page
-      //index = EPUBJS.core.insert(cfi, this.locations, this.epubcfi.compare);
-      index = locationOf(cfi, this.locations!, this.epubcfi!.compare)
-      // Get the page at the location just before the new one, or return the first
-      pg = index - 1 >= 0 ? this.pages![index - 1]! : this.pages![0]!
-      if (pg !== undefined) {
-        // Add the new page in so that the locations and page array match up
-        //this.pages.splice(index, 0, pg);
-      } else {
-        pg = -1
+        this.locations.push(item.cfi)
+        this.locatedPages.push(item.page)
       }
     }
-    return pg
+    this.firstPage = this.pages[0] ?? 0
+    this.lastPage = this.pages[this.pages.length - 1] ?? 0
+    this.totalPages = this.pages.length
   }
 
-  /**
-   * Get an EpubCFI from a Page List Item
-   * @param  {string | number} pg
-   * @return {string} cfi
-   */
-  cfiFromPage(pg: string | number): string | number {
-    let cfi: string | number = -1
-    // check that pg is an int
-    if (typeof pg !== 'number') {
-      pg = parseInt(pg)
-    }
-
-    // check if the cfi is in the page list
-    // Pages could be unsorted.
-    const index = this.pages!.indexOf(pg)
-    if (index !== -1 && index < this.locations!.length) {
-      cfi = this.locations![index]!
-    }
-    // TODO: handle pages not in the list
-    return cfi
+  pageFromCfi(cfi: string): PageLabel {
+    const locations = this.locations
+    if (!locations?.length) return -1
+    const compare = this.epubcfi!.compare
+    const exact = indexOfSorted(cfi, locations, compare)
+    const index = exact >= 0 ? exact : Math.max(0, locationOf(cfi, locations, compare) - 1)
+    return this.locatedPages[index] ?? -1
   }
 
-  /**
-   * Get a Page from Book percentage
-   * @param  {number} percent
-   * @return {number} page
-   */
-  pageFromPercentage(percent: number): number {
-    const pg = Math.round(this.totalPages * percent)
-    return pg
+  cfiFromPage(pg: PageLabel): string | number {
+    const index = this.locatedPages.findIndex((label) => String(label) === String(pg))
+    return this.locations?.[index] ?? -1
   }
 
-  /**
-   * Returns a value between 0 - 1 corresponding to the location of a page
-   * @param  {number} pg the page
-   * @return {number} percentage
-   */
-  percentageFromPage(pg: number): number {
-    const percentage = (pg - this.firstPage) / this.totalPages
-    return Math.round(percentage * 1000) / 1000
+  // Publisher labels need not be consecutive, or even numeric.
+  pageFromPercentage(percent: number): PageLabel {
+    const fraction = Math.min(1, Math.max(0, percent))
+    return this.pages?.[Math.round((this.totalPages - 1) * fraction)] ?? -1
+  }
+
+  percentageFromPage(pg: PageLabel): number {
+    const index = this.pages?.findIndex((label) => String(label) === String(pg)) ?? -1
+    if (index < 0) return -1
+    if (this.totalPages === 1) return 0
+    return Math.round((index / (this.totalPages - 1)) * 1000) / 1000
   }
 
   /**
@@ -269,6 +230,7 @@ class PageList {
   destroy(): void {
     this.pages = undefined
     this.locations = undefined
+    this.locatedPages = []
     this.epubcfi = undefined
 
     this.pageList = undefined

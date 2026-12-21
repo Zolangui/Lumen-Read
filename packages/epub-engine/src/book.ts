@@ -690,10 +690,17 @@ class Book implements IEventEmitter<BookEvents> {
         this.settings.replacements || (this.archived ? 'blobUrl' : 'base64'),
     })
 
-    this.loadNavigation(this.packaging).then(() => {
-      // this.toc = this.navigation.toc;
-      this.loading.navigation.resolve(this.navigation)
-    })
+    this.loadNavigation(this.packaging)
+      .catch((error) => {
+        console.warn('Unable to load EPUB navigation', error)
+        this.navigation = new Navigation()
+        this.pageList = new PageList()
+      })
+      .then(() => {
+        if (!this.loading) return
+        this.loading.pageList.resolve(this.pageList)
+        this.loading.navigation.resolve(this.navigation)
+      })
 
     if (this.packaging.coverPath) {
       this.cover = this.resolve(this.packaging.coverPath)
@@ -704,7 +711,6 @@ class Book implements IEventEmitter<BookEvents> {
     this.loading.spine.resolve(this.spine)
     this.loading.cover.resolve(this.cover)
     this.loading.resources.resolve(this.resources)
-    this.loading.pageList.resolve(this.pageList)
 
     this.isOpen = true
 
@@ -741,6 +747,8 @@ class Book implements IEventEmitter<BookEvents> {
 
         if ('pageList' in packaging && packaging.pageList) {
           this.pageList = new PageList(packaging.pageList as Document) // Web Publication Manifest page lists are not yet supported
+        } else {
+          this.pageList = new PageList()
         }
 
         resolve(this.navigation)

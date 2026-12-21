@@ -8,6 +8,25 @@ import EpubCFI from '../src/epubcfi'
 const fixturesDir = path.resolve(__dirname, 'fixtures')
 
 describe('EpubCFI', () => {
+  it.each(['fn:1', 'fn:12', 'a,b', "d'Artagnan", 'a/b!c', 'a^[b],c'])(
+    'round-trips a selection inside %s',
+    (id) => {
+      const doc = document.implementation.createHTMLDocument()
+      const p = doc.createElement('p')
+      p.id = id
+      p.textContent = 'abcdefghijklmno'
+      doc.body.appendChild(p)
+      const range = doc.createRange()
+      range.setStart(p.firstChild!, 7)
+      range.setEnd(p.firstChild!, 10)
+      const saved = new EpubCFI(range, '/6/2').toString()
+      const restored = new EpubCFI(saved).toRange(doc)!
+      expect(restored.startContainer).toBe(p.firstChild)
+      expect(restored.startOffset).toBe(7)
+      expect(restored.toString()).toBe('hij')
+    },
+  )
+
   it('parse a cfi on init', () => {
     const cfi = new EpubCFI('epubcfi(/6/2[cover]!/6)')
     expect(cfi.spinePos).toBe(0)

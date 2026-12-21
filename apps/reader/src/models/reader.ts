@@ -777,7 +777,9 @@ export class BookTab extends BaseTab {
 
       let record = await db?.canonicalLocationIndices.get(this.book.id)
       if (
-        !isCurrentCanonicalLocationIndexRecord(record, this.book.id, revision)
+        !isCurrentCanonicalLocationIndexRecord(record, this.book.id, revision) ||
+        record.models.length !==
+          epub.spine.spineItems.filter((item) => item.linear).length
       ) {
         if (record) await db?.canonicalLocationIndices.delete(this.book.id)
         record = await generateRecord()
@@ -860,6 +862,7 @@ export class BookTab extends BaseTab {
       if (
         sameCanonicalProgress(this.book.canonicalProgress, canonicalProgress)
       ) {
+        if (this.book.percentage !== percentage) this.updateBook({ percentage })
         return
       }
 

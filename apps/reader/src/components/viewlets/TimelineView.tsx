@@ -81,7 +81,7 @@ export const TimelineView: React.FC<PaneViewProps> = () => {
     : isTotalEstimated
     ? t('timeline.page_total_estimated')
     : undefined
-  const progress = totalPages > 0 ? percentage * 100 : 0
+  const progress = percentage * 100
 
   // Calculate average speed and estimated finish
   const totalSessions = stats.sessions.filter(

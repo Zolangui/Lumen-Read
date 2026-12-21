@@ -112,7 +112,7 @@ export interface SpineItem {
 // ===== Page List =====
 export interface PageListItem {
   href: string
-  page: number
+  page: number | string
   cfi?: string
   packageUrl?: string
 }
@@ -182,7 +182,7 @@ export interface DisplayedLocation {
   cfi: string
   location?: number
   percentage?: number
-  page?: number
+  page?: number | string
   displayed: {
     page: number
     total: number

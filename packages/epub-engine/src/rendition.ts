@@ -313,6 +313,13 @@ class Rendition implements IEventEmitter<RenditionEvents> {
     this.q.enqueue(this.start)
   }
 
+  /** An explicit typography change can happen long after the first display. */
+  reanchorAfterTypographyChange(cfi?: string): void {
+    if (!cfi || this.displaying || this._layout?.name === 'pre-paginated') return
+    this._armReanchor(cfi)
+    this.onContentReflow()
+  }
+
   /**
    * Set the manager function
    * @param {function} manager
