@@ -171,6 +171,26 @@ describe('Lumen Location Engine', () => {
   })
 
   describe('positions, markers, and metrics', () => {
+    it('indexes a short final chapter when its only marker is terminal', () => {
+      const sections = ['Opening', 'End', ''].map((body, spineIndex) => ({
+        content: parseCanonicalContent(sourceDocument(body), {
+          spineIndex,
+          resourceHref: `section-${spineIndex}.xhtml`,
+        }),
+        cfiForText: textCfi(spineIndex),
+        cfiForElement: elementCfi(spineIndex),
+      }))
+      const index = buildCanonicalLocationIndex(sections)
+      expect(index.markers).toHaveLength(2)
+      expect(index.markers[1]).toMatchObject({
+        terminal: true,
+        canonicalPosition: { spineIndex: 1 },
+      })
+      expect(index.sections.map((section) => section.firstMarkerIndex)).toEqual([
+        0, 1, undefined,
+      ])
+    })
+
     it('creates a text position with both coordinate systems', () => {
       const content = parseCanonicalContent(sourceDocument('<p>A😀B</p>'), {
         spineIndex: 0,

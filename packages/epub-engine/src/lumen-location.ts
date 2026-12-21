@@ -664,8 +664,18 @@ export class CanonicalLocationIndexBuilder {
 
   complete(): CanonicalLocationIndex {
     if (!this.completed) {
-      if (this.lastPosition)
-        this.addMarker(this.lastPosition, this.totalCodePoints, true)
+      const terminal = this.lastPosition
+      if (terminal) {
+        this.addMarker(terminal, this.totalCodePoints, true)
+        // A short final chapter may only have the terminal marker. Empty
+        // sections can follow it, so match the actual spine occurrence.
+        const section = this.sectionIndexes.find(
+          (entry) => entry.spineIndex === terminal.spineIndex,
+        )
+        if (section && section.firstMarkerIndex === undefined) {
+          section.firstMarkerIndex = this.markers.length - 1
+        }
+      }
       this.completed = true
     }
 
