@@ -18,9 +18,20 @@ import { isSupportedCanonicalProgressRecord } from '../../db'
 import { generateHeatmapGrid } from '../../utils/heatmap'
 import { PaneViewProps } from '../base'
 
+function formatActivityDuration(minutes: number): string {
+  const seconds = Math.round(minutes * 60)
+  if (seconds === 0) return '0 min'
+  if (seconds < 60) return `${seconds} s`
+  const wholeMinutes = Math.floor(seconds / 60)
+  const remainingSeconds = seconds % 60
+  return remainingSeconds
+    ? `${wholeMinutes} min ${remainingSeconds} s`
+    : `${wholeMinutes} min`
+}
+
 export const TimelineView: React.FC<PaneViewProps> = () => {
   const [, setAction] = useAction()
-  const { stats, todayTime } = useReadingTrackerContext()
+  const { stats, today, todaySeconds, currentStreak } = useReadingTrackerContext()
   const { focusedBookTab } = useReaderSnapshot()
   const t = useTranslation()
 
@@ -155,12 +166,12 @@ export const TimelineView: React.FC<PaneViewProps> = () => {
 
   // Generate heatmap data (last 12 weeks = 84 days)
   const heatmapData = useMemo(() => {
-    const today = dayjs()
+    const currentDay = dayjs(today)
     const data: { [key: string]: number } = {}
 
     // Initialize all days to 0
     for (let i = 0; i < 84; i++) {
-      const date = today.subtract(83 - i, 'day').format('YYYY-MM-DD')
+      const date = currentDay.subtract(83 - i, 'day').format('YYYY-MM-DD')
       data[date] = 0
     }
 
@@ -171,11 +182,10 @@ export const TimelineView: React.FC<PaneViewProps> = () => {
       }
     })
 
-    const todayKey = today.format('YYYY-MM-DD')
-    data[todayKey] = Math.max(data[todayKey] || 0, todayTime)
+    data[today] = todaySeconds / 60
 
     return data
-  }, [stats.sessions, todayTime])
+  }, [stats.sessions, today, todaySeconds])
 
   // Calculate grid and labels using verified utility
   const {
@@ -233,7 +243,7 @@ export const TimelineView: React.FC<PaneViewProps> = () => {
                 </p>
               </div>
               <p className="text-xl font-bold text-gray-900 dark:text-white">
-                {todayTime} min
+                {formatActivityDuration(todaySeconds / 60)}
               </p>
             </div>
             <div className="flex flex-col gap-1 rounded-lg bg-white p-3 shadow-sm dark:bg-gray-800">
@@ -246,10 +256,8 @@ export const TimelineView: React.FC<PaneViewProps> = () => {
                 </p>
               </div>
               <p className="text-xl font-bold text-gray-900 dark:text-white">
-                {stats.currentStreak}{' '}
-                {stats.currentStreak === 1
-                  ? t('timeline.day')
-                  : t('timeline.days')}
+                {currentStreak}{' '}
+                {currentStreak === 1 ? t('timeline.day') : t('timeline.days')}
               </p>
             </div>
           </div>
@@ -373,7 +381,9 @@ export const TimelineView: React.FC<PaneViewProps> = () => {
                       cell.intensity,
                     )}`}
                     style={{ gridColumn: cell.col + 1, gridRow: cell.row }}
-                    title={`${cell.date}: ${heatmapData[cell.date] || 0} min`}
+                    title={`${cell.date}: ${formatActivityDuration(
+                      heatmapData[cell.date] || 0,
+                    )}`}
                   ></div>
                 ))}
               </div>

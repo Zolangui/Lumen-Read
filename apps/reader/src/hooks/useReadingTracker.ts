@@ -19,7 +19,7 @@ import { reader, useReaderSnapshot } from '../models'
 export interface LegacyReadingSession {
   date: string // 'YYYY-MM-DD'
   bookId: string
-  duration: number // whole legacy minutes
+  duration: number // minutes, including fractions for newly recorded time
   pagesRead: number // legacy qualified page turns
 }
 
@@ -73,9 +73,6 @@ type ActiveSegmentBase = {
   id: string
   bookId: string
   startedAt: number
-  foregroundDurationMs: number
-  /** Defined only while the reader page is foregrounded. */
-  foregroundStartedAt?: number
 }
 
 type ActiveLegacySegment = ActiveSegmentBase & {
@@ -98,9 +95,7 @@ type ActiveReadingSegment = ActiveLegacySegment | ActiveCanonicalSegment
 const STORAGE_KEY = 'readingStats'
 const STORAGE_SCHEMA_VERSION = 2
 const PAGE_THRESHOLD_MS = 8000 // legacy fallback only
-const MIN_CANONICAL_SESSION_MS = 10_000
-const MIN_LEGACY_SESSION_MS = 60_000
-const READING_IDLE_TIMEOUT_MS = 5 * 60_000
+const READING_TIME_REFRESH_MS = 5000
 const MIN_CANONICAL_MOVEMENT_DWELL_MS = 3000
 const MAX_CANONICAL_BURST_UNITS = 2 * 1800
 const MAX_CANONICAL_UNITS_PER_SECOND = 400
@@ -117,7 +112,10 @@ function emptyStats(): ReadingStats {
 
 export interface ReadingTrackerValue {
   stats: ReadingStats
+  today: string
   todayTime: number
+  todaySeconds: number
+  currentStreak: number
 }
 const ReadingTrackerContext = createContext<ReadingTrackerValue | null>(null)
 
@@ -509,16 +507,8 @@ function createSessionId(): string {
   return `reading-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-function segmentForegroundDuration(
-  segment: ActiveReadingSegment,
-  now: number,
-): number {
-  return (
-    segment.foregroundDurationMs +
-    (segment.foregroundStartedAt === undefined
-      ? 0
-      : Math.max(0, now - segment.foregroundStartedAt))
-  )
+function segmentDurationSeconds(segment: ActiveReadingSegment, now: number) {
+  return Math.floor(Math.max(0, now - segment.startedAt) / 1000)
 }
 
 export function qualifiedCanonicalMovementUnits(
@@ -546,12 +536,10 @@ export function qualifiedCanonicalMovementUnits(
 export function useReadingTracker() {
   const { focusedBookTab, focusedIndex, groups } = useReaderSnapshot()
   const [stats, setStats] = useState<ReadingStats>(loadStats)
-  const [activeSessionMinutes, setActiveSessionMinutes] = useState(0)
-  const intervalRef = useRef<ReturnType<typeof setInterval>>()
+  const [activeSessionSeconds, setActiveSessionSeconds] = useState(0)
+  const [today, setToday] = useState(getTodayDate)
   const activeSegmentRef = useRef<ActiveReadingSegment>()
   const focusedContextRef = useRef<ReadingContext>()
-  const isForegroundRef = useRef(false)
-  const lastActivityAtRef = useRef(Date.now())
 
   const focusedBookId = focusedBookTab?.book.id
   // A book can legitimately be open in two groups. The persisted book id is
@@ -566,22 +554,8 @@ export function useReadingTracker() {
 
   const refreshActiveTime = (now = Date.now()) => {
     const segment = activeSegmentRef.current
-    const duration = segment ? segmentForegroundDuration(segment, now) : 0
-    setActiveSessionMinutes(Math.floor(duration / 60_000))
-  }
-
-  const pauseActiveSegment = (now = Date.now()) => {
-    const segment = activeSegmentRef.current
-    if (!segment || segment.foregroundStartedAt === undefined) return
-
-    segment.foregroundDurationMs = segmentForegroundDuration(segment, now)
-    segment.foregroundStartedAt = undefined
-  }
-
-  const resumeActiveSegment = (now = Date.now()) => {
-    const segment = activeSegmentRef.current
-    if (!segment || segment.foregroundStartedAt !== undefined) return
-    segment.foregroundStartedAt = now
+    setActiveSessionSeconds(segment ? segmentDurationSeconds(segment, now) : 0)
+    setToday(getDateForTimestamp(now))
   }
 
   const updateRecordedStats = (updatedStats: ReadingStats, date: string) => {
@@ -610,16 +584,13 @@ export function useReadingTracker() {
     const segment = activeSegmentRef.current
     if (!segment) return false
 
-    pauseActiveSegment(endedAt)
     activeSegmentRef.current = undefined
-    setActiveSessionMinutes(0)
+    setActiveSessionSeconds(0)
 
-    const durationMs = segment.foregroundDurationMs
+    const durationSeconds = segmentDurationSeconds(segment, endedAt)
+    if (durationSeconds === 0) return false
     if (segment.kind === 'canonical') {
-      if (
-        durationMs < MIN_CANONICAL_SESSION_MS ||
-        !sameCanonicalMetric(segment.startCanonical, segment.lastCanonical)
-      ) {
+      if (!sameCanonicalMetric(segment.startCanonical, segment.lastCanonical)) {
         return false
       }
 
@@ -631,7 +602,7 @@ export function useReadingTracker() {
         bookId: segment.bookId,
         startedAt: segment.startedAt,
         endedAt,
-        durationSeconds: Math.max(1, Math.floor(durationMs / 1000)),
+        durationSeconds,
         startPosition: segment.startCanonical.position,
         endPosition: segment.lastCanonical.position,
         startMetric: segment.startCanonical.metric,
@@ -645,10 +616,7 @@ export function useReadingTracker() {
       return true
     }
 
-    if (durationMs < MIN_LEGACY_SESSION_MS) return false
-
     const updatedStats = loadStats()
-    const duration = Math.floor(durationMs / 60_000)
     const date = getDateForTimestamp(segment.startedAt)
     const existingSession = updatedStats.sessions.find(
       (session): session is LegacyReadingSession =>
@@ -658,13 +626,14 @@ export function useReadingTracker() {
     )
 
     if (existingSession) {
-      existingSession.duration += duration
+      existingSession.duration =
+        (Math.round(existingSession.duration * 60) + durationSeconds) / 60
       existingSession.pagesRead += segment.qualifiedPagesRead
     } else {
       updatedStats.sessions.push({
         date,
         bookId: segment.bookId,
-        duration,
+        duration: durationSeconds / 60,
         pagesRead: segment.qualifiedPagesRead,
       })
     }
@@ -679,8 +648,6 @@ export function useReadingTracker() {
       kind: 'legacy',
       bookId: context.bookId,
       startedAt: now,
-      foregroundDurationMs: 0,
-      foregroundStartedAt: isForegroundRef.current ? now : undefined,
       lastPageTimestamp: now,
       lastPercentage: Number.isFinite(context.percentage)
         ? context.percentage!
@@ -700,8 +667,6 @@ export function useReadingTracker() {
       kind: 'canonical',
       bookId: context.bookId,
       startedAt: now,
-      foregroundDurationMs: 0,
-      foregroundStartedAt: isForegroundRef.current ? now : undefined,
       startCanonical: cloneCanonicalProgress(progress),
       lastCanonical: cloneCanonicalProgress(progress),
       canonicalUnitsRead: 0,
@@ -711,7 +676,7 @@ export function useReadingTracker() {
   }
 
   const startSegmentForFocusedContext = (now = Date.now()) => {
-    if (activeSegmentRef.current || !isForegroundRef.current) return
+    if (activeSegmentRef.current) return
 
     const context = focusedContextRef.current
     if (!context) return
@@ -727,7 +692,7 @@ export function useReadingTracker() {
     let segment = activeSegmentRef.current
     while (
       segment &&
-      getDateForTimestamp(segment.startedAt) !== getDateForTimestamp(now)
+      getDateForTimestamp(segment.startedAt) < getDateForTimestamp(now)
     ) {
       const start = new Date(segment.startedAt)
       const midnight = new Date(
@@ -741,18 +706,6 @@ export function useReadingTracker() {
     }
   }
 
-  const markReadingActivity = (now = Date.now()) => {
-    rollSegmentAtLocalMidnight(now)
-    const idleBoundary = lastActivityAtRef.current + READING_IDLE_TIMEOUT_MS
-    if (idleBoundary < now) {
-      pauseActiveSegment(idleBoundary)
-      const segment = activeSegmentRef.current
-      if (segment?.kind === 'canonical') segment.lastMovementAt = now
-    }
-    lastActivityAtRef.current = now
-    if (isForegroundRef.current) resumeActiveSegment(now)
-  }
-
   /**
    * Receives each accepted BookTab relocation. This is deliberately a domain
    * event rather than a React snapshot so rapid relocations cannot coalesce.
@@ -763,7 +716,7 @@ export function useReadingTracker() {
   ) => {
     if (!isSupportedCanonicalProgressRecord(incomingProgress)) return
 
-    markReadingActivity(now)
+    rollSegmentAtLocalMidnight(now)
 
     const context = focusedContextRef.current
     if (!context) return
@@ -772,11 +725,7 @@ export function useReadingTracker() {
     context.canonicalProgress = progress
 
     const segment = activeSegmentRef.current
-    if (
-      !segment ||
-      !isForegroundRef.current ||
-      segment.bookId !== context.bookId
-    ) {
+    if (!segment || segment.bookId !== context.bookId) {
       return
     }
 
@@ -807,17 +756,12 @@ export function useReadingTracker() {
   }
 
   const acceptLegacyPercentage = (percentage: number, now = Date.now()) => {
-    markReadingActivity(now)
+    rollSegmentAtLocalMidnight(now)
     const context = focusedContextRef.current
     if (context) context.percentage = percentage
 
     const segment = activeSegmentRef.current
-    if (
-      !segment ||
-      !isForegroundRef.current ||
-      segment.kind !== 'legacy' ||
-      !Number.isFinite(percentage)
-    ) {
+    if (!segment || segment.kind !== 'legacy' || !Number.isFinite(percentage)) {
       return
     }
 
@@ -852,114 +796,84 @@ export function useReadingTracker() {
   // is subscribed before its current value is sampled, closing the race between
   // a render snapshot and a rapid relocation.
   useEffect(() => {
-    if (!focusedBookId) {
-      focusedContextRef.current = undefined
-      isForegroundRef.current = false
-      setActiveSessionMinutes(0)
-      return
-    }
-
     const tab = reader.focusedBookTab
-    if (!tab || tab.book.id !== focusedBookId) return
-
-    const context: ReadingContext = {
-      bookId: focusedBookId,
-      percentage: focusedBookPercentage,
-      canonicalProgress: isSupportedCanonicalProgressRecord(
-        focusedCanonicalProgress,
-      )
-        ? cloneCanonicalProgress(focusedCanonicalProgress)
-        : undefined,
-    }
+    const context: ReadingContext | undefined =
+      tab && tab.book.id === focusedBookId
+        ? {
+            bookId: tab.book.id,
+            percentage: focusedBookPercentage,
+            canonicalProgress: isSupportedCanonicalProgressRecord(
+              focusedCanonicalProgress,
+            )
+              ? cloneCanonicalProgress(focusedCanonicalProgress)
+              : undefined,
+          }
+        : undefined
     focusedContextRef.current = context
 
-    const unsubscribe = tab.subscribeCanonicalProgress((progress) => {
-      if (focusedContextRef.current !== context) return
-      acceptCanonicalProgress(progress)
-    })
+    const unsubscribe = context
+      ? tab?.subscribeCanonicalProgress((progress) => {
+          if (focusedContextRef.current !== context) return
+          acceptCanonicalProgress(progress)
+        })
+      : undefined
 
     // The event listener is already live, so this read only fills an initial
     // value that was accepted before subscription.
-    if (isSupportedCanonicalProgressRecord(tab.book.canonicalProgress)) {
+    if (
+      context &&
+      isSupportedCanonicalProgressRecord(tab?.book.canonicalProgress)
+    ) {
       context.canonicalProgress = cloneCanonicalProgress(
         tab.book.canonicalProgress,
       )
     }
 
-    const now = Date.now()
-    isForegroundRef.current = document.visibilityState !== 'hidden'
-    lastActivityAtRef.current = now
-    startSegmentForFocusedContext(now)
-
-    const updateActiveTime = () => {
-      const current = Date.now()
-      rollSegmentAtLocalMidnight(current)
-      const idleBoundary = lastActivityAtRef.current + READING_IDLE_TIMEOUT_MS
-      if (idleBoundary <= current) pauseActiveSegment(idleBoundary)
-      refreshActiveTime(current)
-    }
-    intervalRef.current = setInterval(updateActiveTime, 30_000)
-
-    const onActivity = () => markReadingActivity()
-
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        isForegroundRef.current = false
-        // Persist synchronously before a background page can be discarded.
-        flushActiveSegment()
+    let pageShown = true
+    const syncForeground = () => {
+      const now = Date.now()
+      rollSegmentAtLocalMidnight(now)
+      if (
+        context &&
+        pageShown &&
+        document.visibilityState === 'visible' &&
+        document.hasFocus()
+      ) {
+        startSegmentForFocusedContext(now)
       } else {
-        isForegroundRef.current = true
-        lastActivityAtRef.current = Date.now()
-        startSegmentForFocusedContext()
-        refreshActiveTime()
+        // Persist synchronously before the page can be discarded.
+        flushActiveSegment(now)
       }
-    }
-    const onBlur = () => {
-      isForegroundRef.current = false
-      pauseActiveSegment()
-      refreshActiveTime()
-    }
-    const onFocus = () => {
-      if (document.visibilityState === 'hidden') return
-      isForegroundRef.current = true
-      markReadingActivity()
-      startSegmentForFocusedContext()
-      refreshActiveTime()
+      refreshActiveTime(now)
     }
     const onPageHide = () => {
-      isForegroundRef.current = false
-      flushActiveSegment()
+      pageShown = false
+      syncForeground()
     }
     const onPageShow = () => {
-      if (document.visibilityState === 'hidden') return
-      isForegroundRef.current = true
-      lastActivityAtRef.current = Date.now()
-      startSegmentForFocusedContext()
-      refreshActiveTime()
+      pageShown = true
+      syncForeground()
     }
 
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    window.addEventListener('blur', onBlur)
-    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', syncForeground)
+    window.addEventListener('blur', syncForeground)
+    window.addEventListener('focus', syncForeground)
     window.addEventListener('pagehide', onPageHide)
     window.addEventListener('pageshow', onPageShow)
-    document.addEventListener('keydown', onActivity)
-    document.addEventListener('pointerdown', onActivity)
-    document.addEventListener('wheel', onActivity, { passive: true })
+    const interval = setInterval(syncForeground, READING_TIME_REFRESH_MS)
+    syncForeground()
 
     return () => {
-      if (intervalRef.current) clearInterval(intervalRef.current)
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-      window.removeEventListener('blur', onBlur)
-      window.removeEventListener('focus', onFocus)
+      clearInterval(interval)
+      document.removeEventListener('visibilitychange', syncForeground)
+      window.removeEventListener('blur', syncForeground)
+      window.removeEventListener('focus', syncForeground)
       window.removeEventListener('pagehide', onPageHide)
       window.removeEventListener('pageshow', onPageShow)
-      document.removeEventListener('keydown', onActivity)
-      document.removeEventListener('pointerdown', onActivity)
-      document.removeEventListener('wheel', onActivity)
-      unsubscribe()
-      flushActiveSegment()
-      isForegroundRef.current = false
+      unsubscribe?.()
+      const now = Date.now()
+      rollSegmentAtLocalMidnight(now)
+      flushActiveSegment(now)
       if (focusedContextRef.current === context) {
         focusedContextRef.current = undefined
       }
@@ -977,21 +891,29 @@ export function useReadingTracker() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusedBookId, focusedBookPercentage])
 
-  const todayTime = useMemo(() => {
-    const today = getTodayDate()
-    const recordedMinutes = stats.sessions.reduce(
-      (total, session) =>
-        session.date === today
-          ? total + readingSessionDurationMinutes(session)
-          : total,
-      0,
-    )
-    return Math.floor(recordedMinutes) + activeSessionMinutes
-  }, [activeSessionMinutes, stats.sessions])
+  const recordedSecondsToday = useMemo(
+    () =>
+      stats.sessions.reduce(
+        (total, session) =>
+          session.date === today
+            ? total + Math.round(readingSessionDurationMinutes(session) * 60)
+            : total,
+        0,
+      ),
+    [stats.sessions, today],
+  )
+  const todaySeconds = recordedSecondsToday + activeSessionSeconds
+  const streakChange = calculateStreak(stats.lastReadDate, today)
+  const currentStreak =
+    (streakChange === 0 ? 0 : stats.currentStreak) +
+    (streakChange !== -1 && activeSessionSeconds > 0 ? 1 : 0)
 
   return {
     stats,
-    todayTime,
+    today,
+    todayTime: Math.floor(todaySeconds / 60),
+    todaySeconds,
+    currentStreak,
   }
 }
 
