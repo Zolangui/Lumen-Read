@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { useCallback, useRef, useState } from 'react'
+import React, { useCallback, useRef, useState } from 'react'
 
 import { RenditionSpread } from '@flow/epubjs'
 import { useAction, useTranslation } from '@flow/reader/hooks'
@@ -68,7 +68,8 @@ export const TypographyView: React.FC<PaneViewProps> = () => {
           if (!newConfiguration.typography) {
             newConfiguration.typography = {}
           }
-          newConfiguration.typography[k] = v
+          if (v === undefined) delete newConfiguration.typography[k]
+          else newConfiguration.typography[k] = v
           bookTab.updateBook({
             configuration: newConfiguration,
           })
@@ -187,6 +188,9 @@ export const TypographyView: React.FC<PaneViewProps> = () => {
                 </option>
                 <option value={RenditionSpread.None}>
                   {t('page_view.single_page')}
+                </option>
+                <option value={RenditionSpread.Always}>
+                  {t('page_view.double_page')}
                 </option>
               </select>
               <span className="material-symbols-outlined pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-gray-500 dark:text-gray-400">
@@ -339,37 +343,27 @@ export const TypographyView: React.FC<PaneViewProps> = () => {
 
           {(
             [
-              ['lineLength', t('line_length'), [60, 70, 80], ''],
-              [
-                'verticalInset',
-                t('vertical_inset'),
-                [8, 16, 24, 32, 48],
-                ' px',
-              ],
-              ['columnGap', t('column_gap'), [24, 40, 56, 72, 88], ' px'],
+              ['lineLength', t('line_length'), 45, 95, 70, ''],
+              ['verticalInset', t('vertical_inset'), 0, 64, 0, 'px'],
+              ['columnGap', t('column_gap'), 0, 96, 40, 'px'],
             ] as const
-          ).map(([field, label, choices, unit]) => (
-            <label
+          ).map(([field, label, min, max, initial, unit]) => (
+            <FrameControl
               key={field}
-              className="block text-xs font-medium text-gray-500 dark:text-gray-400"
-            >
-              {label}
-              <select
-                value={{ lineLength, verticalInset, columnGap }[field] ?? 0}
-                onChange={(event) =>
-                  setTypography(field, Number(event.target.value))
-                }
-                className="focus:ring-primary focus:border-primary mt-1 block w-full rounded-md border-gray-300 bg-gray-100 px-3 py-2 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
-              >
-                <option value={0}>{t('default')}</option>
-                {choices.map((choice) => (
-                  <option key={choice} value={choice}>
-                    {choice}
-                    {unit}
-                  </option>
-                ))}
-              </select>
-            </label>
+              label={label}
+              min={min}
+              max={max}
+              initial={initial}
+              unit={unit}
+              value={{ lineLength, verticalInset, columnGap }[field]}
+              resetLabel={
+                scope === TypographyScope.Book
+                  ? t('reset_to_global')
+                  : t('default')
+              }
+              defaultLabel={t('default')}
+              onChange={(value) => setTypography(field, value)}
+            />
           ))}
 
           {/* Zoom */}
@@ -409,6 +403,98 @@ export const TypographyView: React.FC<PaneViewProps> = () => {
         </div>
 
         {/* Footer removed - use settings icon in main sidebar instead */}
+      </div>
+    </div>
+  )
+}
+
+function FrameControl({
+  label,
+  min,
+  max,
+  initial,
+  unit,
+  value,
+  resetLabel,
+  defaultLabel,
+  onChange,
+}: {
+  label: string
+  min: number
+  max: number
+  initial: number
+  unit: string
+  value?: number
+  resetLabel: string
+  defaultLabel: string
+  onChange: (value?: number) => void
+}) {
+  const [draft, setDraft] = useState<string>()
+  const current =
+    value != null && value >= min ? Math.min(max, value) : undefined
+  const name = unit ? label + ' (' + unit + ')' : label
+  return (
+    <div role="group" aria-label={label} className="space-y-1">
+      <div className="flex items-center justify-between gap-2 text-xs font-medium text-gray-500 dark:text-gray-400">
+        <span>{label}</span>
+        <button
+          type="button"
+          title={resetLabel}
+          aria-label={resetLabel + ' — ' + label}
+          className="material-symbols-outlined rounded p-1 text-base hover:bg-gray-100 dark:hover:bg-gray-700"
+          onClick={() => {
+            setDraft(undefined)
+            onChange(undefined)
+          }}
+        >
+          restart_alt
+        </button>
+      </div>
+      <div className="flex items-center gap-2">
+        <input
+          type="range"
+          aria-label={name}
+          aria-valuetext={
+            current == null ? defaultLabel : String(current) + unit
+          }
+          min={min}
+          max={max}
+          value={current ?? initial}
+          className="accent-primary min-w-0 flex-1 cursor-pointer"
+          onChange={(e) => onChange(e.currentTarget.valueAsNumber)}
+        />
+        <input
+          type="number"
+          aria-label={name}
+          min={min}
+          max={max}
+          step={1}
+          placeholder={defaultLabel}
+          value={draft ?? current ?? ''}
+          className="focus:ring-primary w-24 rounded-md border-gray-300 bg-gray-100 px-2 py-1.5 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+          onChange={(e) => {
+            const { value, valueAsNumber } = e.currentTarget
+            setDraft(value)
+            if (
+              Number.isInteger(valueAsNumber) &&
+              valueAsNumber >= min &&
+              valueAsNumber <= max
+            )
+              onChange(valueAsNumber)
+          }}
+          onBlur={() => {
+            if (draft === '') onChange(undefined)
+            setDraft(undefined)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur()
+          }}
+        />
+        {unit && (
+          <span className="text-xs text-gray-500 dark:text-gray-400">
+            {unit}
+          </span>
+        )}
       </div>
     </div>
   )

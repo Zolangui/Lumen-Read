@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import { RenditionSpread } from '@flow/epubjs'
+
+import Layout from '../../../packages/epub-engine/src/layout'
 import { readingFrame } from '../src/lib/reading-frame'
 
 describe('reading frame', () => {
@@ -40,6 +42,49 @@ describe('reading frame', () => {
     expect(frame.width).toBeLessThan(frame.minSpread)
     expect(frame.gap).toBeUndefined()
     expect(frame.inset).toBe(24)
+  })
+
+  it('keeps two pages when resizing, then restores automatic and single modes', () => {
+    const layout = new Layout({ layout: 'reflowable', flow: 'paginated' })
+    for (const [available, spread, expected] of [
+      [1440, RenditionSpread.Always, 2],
+      [480, RenditionSpread.Always, 2],
+      [480, RenditionSpread.Auto, 1],
+      [2000, RenditionSpread.Auto, 2],
+      [2000, RenditionSpread.None, 1],
+    ] as const) {
+      const frame = readingFrame(available, {
+        spread,
+        lineLength: 71,
+        columnGap: 0,
+        zoom: 1.6,
+        fontSize: '22px',
+      })
+      layout.spread(spread, frame.minSpread)
+      layout.calculate(frame.width, 800, frame.gap)
+      expect(layout.divisor).toBe(expected)
+      if (expected === 2) expect(layout.gap).toBe(0)
+    }
+  })
+
+  it('honors custom values, including zero, while keeping columns positive', () => {
+    const settings = {
+      spread: RenditionSpread.Always,
+      lineLength: 71,
+      verticalInset: 19,
+      columnGap: 37,
+    }
+    expect(readingFrame(2000, settings)).toMatchObject({
+      width: 1255,
+      inset: 19,
+      gap: 37,
+    })
+    expect(readingFrame(2000, { ...settings, columnGap: 0 })).toMatchObject({
+      width: 1181,
+      gap: 0,
+    })
+    const tiny = readingFrame(120, { ...settings, columnGap: 96 })
+    expect(tiny.gap).toBeLessThan(tiny.width / 2)
   })
 
   it('preserves fixed-layout dimensions and protects small viewports', () => {
