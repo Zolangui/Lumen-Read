@@ -12,13 +12,12 @@ export const AI_CONFIG = {
     query: 'query: ',
     document: 'passage: ',
   },
-  // Keep native dimensions explicit. The local E5 Large model produces 1024
-  // values, while Firefox trial.ml currently uses E5 Base with 768 values.
+  // Local E5 Large produces 1024 values. The WebGPU E5 Base model produces 768.
   // The index dimension remains 768 for compatibility with existing indexes.
   // Changing it requires an explicit index migration and backend/model keying.
-  embeddingModelFirefoxNative: 'Xenova/multilingual-e5-base',
+  embeddingModelWebGPU: 'Xenova/multilingual-e5-base',
   embeddingDimFirefoxLocal: 1024,
-  embeddingDimFirefoxNative: 768,
+  embeddingDimWebGPU: 768,
   embeddingIndexDimFirefox: 768,
   embeddingDim: 384, // Truncation target (set < model dim only if MRL-capable)
   chunkSize: 1000,

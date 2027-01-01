@@ -22,7 +22,7 @@ assert.equal(
 )
 assert.equal(DEFAULT_AI_SETTINGS.temperature, 0.3)
 assert.equal(AI_CONFIG.embeddingDimFirefoxLocal, 1024)
-assert.equal(AI_CONFIG.embeddingDimFirefoxNative, 768)
+assert.equal(AI_CONFIG.embeddingDimWebGPU, 768)
 assert(
   AI_CONFIG.embeddingIndexDimFirefox <= AI_CONFIG.embeddingDimFirefoxLocal,
   'Firefox index dimension cannot exceed the local model output',
@@ -56,6 +56,12 @@ for (const manifestName of [
     manifestName,
   )
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+  for (const key of ['permissions', 'optional_permissions']) {
+    assert(
+      !manifest[key]?.includes('trialML'),
+      `${manifestName} contains discontinued trialML in ${key}`,
+    )
+  }
   const optionalHosts: string[] = manifest.optional_host_permissions || []
   const requiredOptionalHosts = new Set([
     ...CLOUD_PROVIDER_HOST_PERMISSIONS,
@@ -74,16 +80,6 @@ const stateSource = fs.readFileSync(
 )
 assert(stateSource.includes('function aiSettingsStorageEffect'))
 assert(stateSource.includes('delete stored.apiKey'))
-
-const backgroundSource = fs.readFileSync(
-  path.join(root, 'apps', 'extension', 'public', 'background.js'),
-  'utf8',
-)
-assert(backgroundSource.includes('requireEmbeddingModelId'))
-assert(
-  !/modelId\s*\|\|\s*['"][^'"]+['"]/.test(backgroundSource),
-  'background must not choose a hidden fallback embedding model',
-)
 
 const modelSources = [
   path.join(root, 'apps', 'reader', 'src', 'lib', 'ai', 'config.ts'),

@@ -16,7 +16,6 @@
     "default_title": "Lumen Read"
   },
   "permissions": ["storage"],
-  "optional_permissions": ["trialML"],
   "optional_host_permissions": [
     "https://api.openai.com/*",
     "https://generativelanguage.googleapis.com/*",

@@ -8,21 +8,13 @@ const DEBUG_EMBED = process.env.NODE_ENV !== 'production'
 const WLLAMA_ASSET_VERSION = '20260204a'
 const ENABLE_WLLAMA_WORKER_OVERRIDE_FALLBACK = false
 
-type Backend = 'transformers' | 'wllama' | 'webgpu' | 'firefox-native'
+type Backend = 'transformers' | 'wllama' | 'webgpu'
 
 // Xenova/all-MiniLM-L6-v2 produces 384-dim sentence embeddings.
 // Keep backend-native dimensions separate from the stable index dimension.
 const ONNX_DIM = 384
 const E5_LARGE_DIM = AI_CONFIG.embeddingDimFirefoxLocal
-const FIREFOX_NATIVE_DIM = AI_CONFIG.embeddingDimFirefoxNative
-const FIREFOX_ML_MODEL_ID = AI_CONFIG.embeddingModelFirefoxNative
-const FIREFOX_DELEGATE_MAX_BATCH_SIZE = 24
-const FIREFOX_DELEGATE_MIN_BATCH_SIZE = 8
-const FIREFOX_DELEGATE_MAX_BATCH_CHARS = 9500
-const FIREFOX_DELEGATE_TIMEOUT_SINGLE_MS = 300000
-const FIREFOX_DELEGATE_TIMEOUT_BASE_MS = 120000
-const FIREFOX_DELEGATE_TIMEOUT_PER_ITEM_MS = 6000
-const FIREFOX_DELEGATE_TIMEOUT_PER_1K_CHARS_MS = 9000
+const WEBGPU_EMBED_DIM = AI_CONFIG.embeddingDimWebGPU
 const WLLAMA_EMBED_MODEL_URL = (AI_CONFIG as any)
   .embeddingModelFirefoxUrl as string
 const TOKEN_PRECHUNK_TARGET_TOKENS = 220
@@ -38,8 +30,7 @@ const SEMANTIC_MERGE_MAX_TOKENS = 420
 const SEMANTIC_MERGE_MAX_CHARS = 2500
 
 // EXPERIMENTAL: WebGPU model for 15-30x faster embeddings (Firefox 147+)
-// Keep WebGPU path aligned with Firefox Native ML default model family.
-const WEBGPU_EMBED_MODEL = AI_CONFIG.embeddingModelFirefoxNative
+const WEBGPU_EMBED_MODEL = AI_CONFIG.embeddingModelWebGPU
 
 const yieldToWorker = () =>
   new Promise<void>((resolve) => setTimeout(resolve, 0))
@@ -115,31 +106,6 @@ async function hasWebGPU(): Promise<boolean> {
   }
 }
 
-// EXPERIMENTAL: Firefox Native ML API detection (2-10x faster than WASM)
-// https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/trial/ml
-async function hasFirefoxNativeML(): Promise<boolean> {
-  try {
-    const g = self as any
-
-    // Diagnostic: Check what browser APIs exist
-    const browserApi = g.browser || g.chrome
-
-    if (!browserApi) {
-      // Expected in worker context without special polyfills
-      return false
-    }
-
-    if (!browserApi.trial?.ml?.createEngine) {
-      return false
-    }
-
-    return true
-  } catch (err: any) {
-    return false
-  }
-}
-
-let firefoxMLEngine: any = null
 let embedder: any = null
 let wllama: Wllama | null = null
 let wllamaLoadPromise: Promise<void> | null = null
@@ -160,17 +126,7 @@ let currentLocale = 'en'
 let embeddingPrefixQuery = ''
 let embeddingPrefixDocument = ''
 let liteMode = false // PHASE 2: Lite mode skips embedding for instant import
-let firefoxDelegate = false
 let allowLocalModelDownloads = true
-let nextEmbedId = 1
-const pendingEmbeddings = new Map<
-  number,
-  { resolve: (v: Float32Array) => void; reject: (e: Error) => void }
->()
-const pendingEmbedBatch = new Map<
-  number,
-  { resolve: (v: Float32Array[]) => void; reject: (e: Error) => void }
->()
 
 let transformersPromise: Promise<typeof import('@xenova/transformers')> | null =
   null
@@ -513,8 +469,7 @@ async function configureTransformersEnv() {
   // value > 1 makes the loader pick `ort-wasm-threaded.wasm` /
   // `ort-wasm-simd-threaded.wasm` wherever SharedArrayBuffer transfer actually
   // works (Chrome). Those two binaries are ~19 MB raw in the package.
-  // Transformers embeddings are a secondary path (Firefox prefers
-  // firefox-native/wllama), so the threading win is not worth doubling the
+  // Firefox prefers wllama. For Transformers, extra threads are not worth doubling the
   // XPI. Keep this in sync with `onnxWasmNames` in
   // scripts/generate-wllama-worker.js and both manifests' WAR entries.
   env.backends.onnx.wasm.numThreads = 1
@@ -645,14 +600,7 @@ const setWllamaWorkerOverrideEnabled = (enabled: boolean) => {
  * Message Types for Communication
  */
 interface InboundMessage {
-  type:
-    | 'init'
-    | 'index'
-    | 'finalize'
-    | 'cancel'
-    | 'embed'
-    | 'embedding-response'
-    | 'embedding-batch-response'
+  type: 'init' | 'index' | 'finalize' | 'cancel' | 'embed'
   payload?: any
   requestId?: number
 }
@@ -892,120 +840,12 @@ function applyEmbeddingPrefix(text: string, mode: 'query' | 'document') {
   return `${prefix || ''}${text}`
 }
 
-/**
- * SOTA: Unified Batch Embedding
- * Handles Delegation, Native ML, and Fallback
- */
 async function embedBatch(
   texts: string[],
   mode: 'query' | 'document',
 ): Promise<Float32Array[]> {
   if (texts.length === 0) return []
 
-  // 1. Try Delegation (Preferred in Firefox SOTA)
-  if (firefoxDelegate) {
-    if (DEBUG_EMBED) {
-      console.log(
-        '[RAG-DEBUG] Attempting delegation for batch size:',
-        texts.length,
-      )
-    }
-    try {
-      const res = await embedBatchWithFirefoxDelegate(texts, mode)
-      if (DEBUG_EMBED) {
-        console.log('[RAG-DEBUG] Delegation successful')
-      }
-      return res
-    } catch (err: any) {
-      if (DEBUG_EMBED) {
-        console.log(
-          '[RAG-DEBUG] Batch delegation failed. Error details:',
-          JSON.stringify(err, Object.getOwnPropertyNames(err)),
-        )
-      }
-      console.error(
-        '[RAG WORKER] Batch delegation failed, retrying sequential delegation:',
-        err?.message || err,
-      )
-
-      // Retry with single-item delegation before falling back to local Wllama/ONNX.
-      // This avoids downloading the large GGUF model due to a single oversized batch timeout.
-      const errMsg = String(err?.message || err || '')
-      const isBackgroundUnavailable =
-        /Could not establish connection/i.test(errMsg) ||
-        /Receiving end does not exist/i.test(errMsg) ||
-        /Firefox ML not available/i.test(errMsg)
-
-      if (!isBackgroundUnavailable) {
-        try {
-          const seq: Float32Array[] = []
-          for (const text of texts) {
-            if (cancelled) break
-            seq.push(await embedWithFirefoxDelegate(text, mode))
-            await yieldToWorker()
-          }
-          if (seq.length === texts.length) {
-            if (DEBUG_EMBED) {
-              console.log('[RAG-DEBUG] Sequential delegation retry successful')
-            }
-            return seq
-          }
-          throw new Error(
-            `Sequential delegation incomplete: ${seq.length}/${texts.length}`,
-          )
-        } catch (seqErr: any) {
-          console.error(
-            '[RAG WORKER] Sequential delegation also failed, falling back:',
-            seqErr?.message || seqErr,
-          )
-          // Continue to direct backends
-        }
-      } else {
-        console.warn(
-          '[RAG WORKER] Delegation background unavailable; skipping sequential retry.',
-        )
-      }
-    }
-  } else {
-    if (DEBUG_EMBED) {
-      console.log('[RAG-DEBUG] firefoxDelegate is false. Skipping delegation.')
-    }
-  }
-  // 2. Try Direct Native ML
-  if (backend === 'firefox-native' && firefoxMLEngine) {
-    try {
-      const inputs = texts.map((t) => applyEmbeddingPrefix(t, mode))
-      const result = await firefoxMLEngine.run({ args: inputs })
-
-      // Native ML run() returns multiple outputs when given multiple args
-      // Result format depends on platform/version. Usually an array of embedding results.
-      const rawBatch = Array.isArray(result)
-        ? result
-        : result?.output || [result]
-
-      return rawBatch.map((item: any) => {
-        let data: number[]
-        if (Array.isArray(item)) data = item
-        else if (item?.data) data = Array.from(item.data)
-        else if (item?.output?.[0]) data = Array.from(item.output[0].data || [])
-        else data = []
-
-        const vec = forceDim(
-          new Float32Array(data),
-          outputDim || embedDim || ONNX_DIM,
-        )
-        return vec
-      })
-    } catch (err: any) {
-      console.warn(
-        '[RAG WORKER] Native batch failed, falling back to Wllama:',
-        err?.message,
-      )
-    }
-  }
-
-  // 3. Fallback to Wllama (Local WASM)
-  // We use ensureWllama to guarantee it's ready (lazy load)
   if (!wllama && !allowLocalModelDownloads) {
     throw new Error('local_model_download_disabled')
   }
@@ -1020,7 +860,6 @@ async function embedBatch(
     return vecs
   }
 
-  // 4. Ultimate Fallback to Transformers.js (CPU/ONNX)
   if (embedder) {
     const vecs: Float32Array[] = []
     for (const text of texts) {
@@ -1041,229 +880,6 @@ async function embedBatch(
   throw new Error('No embedding backend available')
 }
 
-async function embedWithFirefoxDelegate(
-  text: string,
-  mode: 'query' | 'document',
-): Promise<Float32Array> {
-  return new Promise((resolve, reject) => {
-    const id = nextEmbedId++
-    pendingEmbeddings.set(id, { resolve, reject })
-
-    // Timeout to prevent hanging
-    // Timeout to prevent hanging: Increased to 5 minutes (300000ms)
-    const tid = setTimeout(() => {
-      if (pendingEmbeddings.has(id)) {
-        pendingEmbeddings.delete(id)
-        reject(new Error('Firefox ML delegation timeout'))
-      }
-    }, FIREFOX_DELEGATE_TIMEOUT_SINGLE_MS)
-
-    const input = applyEmbeddingPrefix(text, mode)
-    // Request embedding from main thread
-    // Guardrail: Always use fixed FIREFOX_ML_MODEL_ID
-    self.postMessage({
-      type: 'request-embedding',
-      payload: { id, text: input, modelId: FIREFOX_ML_MODEL_ID },
-    })
-
-    // Clear timeout on success/error via response handler
-    pendingEmbeddings.get(id)!.resolve = (v) => {
-      clearTimeout(tid)
-      resolve(v)
-    }
-    pendingEmbeddings.get(id)!.reject = (e) => {
-      clearTimeout(tid)
-      reject(e)
-    }
-  })
-}
-
-/**
- * SOTA: Batch Delegation (Worker -> Main Thread)
- * Reduces message overhead by factor of N.
- */
-async function requestFirefoxDelegatedBatchChunk(
-  inputs: string[],
-  mode: 'query' | 'document',
-  timeoutMs: number,
-): Promise<Float32Array[]> {
-  return new Promise((resolve, reject) => {
-    const id = nextEmbedId++
-    pendingEmbedBatch.set(id, { resolve, reject })
-
-    const tid = setTimeout(() => {
-      if (pendingEmbedBatch.has(id)) {
-        pendingEmbedBatch.delete(id)
-        reject(new Error('Firefox ML batch delegation timeout'))
-      }
-    }, timeoutMs)
-
-    self.postMessage({
-      type: 'request-embedding-batch',
-      payload: { id, texts: inputs, mode, modelId: FIREFOX_ML_MODEL_ID },
-    })
-
-    pendingEmbedBatch.get(id)!.resolve = (v) => {
-      clearTimeout(tid)
-      resolve(v)
-    }
-    pendingEmbedBatch.get(id)!.reject = (e) => {
-      clearTimeout(tid)
-      reject(e)
-    }
-  })
-}
-
-function dedupeBatchInputs(inputs: string[]) {
-  const sourceToUniqueIndex = new Array<number>(inputs.length)
-  const uniqueInputs: string[] = []
-  const seen = new Map<string, number>()
-
-  for (let i = 0; i < inputs.length; i++) {
-    const text = inputs[i]
-    const existing = seen.get(text)
-    if (existing !== undefined) {
-      sourceToUniqueIndex[i] = existing
-      continue
-    }
-    const nextIdx = uniqueInputs.length
-    uniqueInputs.push(text)
-    seen.set(text, nextIdx)
-    sourceToUniqueIndex[i] = nextIdx
-  }
-
-  return { uniqueInputs, sourceToUniqueIndex }
-}
-
-function splitDelegationSubBatches(inputs: string[]) {
-  const batches: string[][] = []
-  let current: string[] = []
-  let currentChars = 0
-
-  for (const input of inputs) {
-    const len = input.length
-    const reachedItemCap = current.length >= FIREFOX_DELEGATE_MAX_BATCH_SIZE
-    const reachedCharCap =
-      current.length >= FIREFOX_DELEGATE_MIN_BATCH_SIZE &&
-      currentChars + len > FIREFOX_DELEGATE_MAX_BATCH_CHARS
-
-    if (current.length > 0 && (reachedItemCap || reachedCharCap)) {
-      batches.push(current)
-      current = []
-      currentChars = 0
-    }
-
-    current.push(input)
-    currentChars += len
-  }
-
-  if (current.length > 0) {
-    batches.push(current)
-  }
-
-  return batches
-}
-
-function computeDelegationTimeoutMs(chunkSize: number, chunkChars: number) {
-  const byItems = chunkSize * FIREFOX_DELEGATE_TIMEOUT_PER_ITEM_MS
-  const byChars =
-    Math.ceil(chunkChars / 1000) * FIREFOX_DELEGATE_TIMEOUT_PER_1K_CHARS_MS
-  return Math.max(FIREFOX_DELEGATE_TIMEOUT_BASE_MS, byItems, byChars)
-}
-
-async function embedBatchWithFirefoxDelegate(
-  texts: string[],
-  mode: 'query' | 'document',
-): Promise<Float32Array[]> {
-  const inputs = texts.map((t) => applyEmbeddingPrefix(t, mode))
-  if (inputs.length === 0) return []
-
-  const { uniqueInputs, sourceToUniqueIndex } = dedupeBatchInputs(inputs)
-  const batches = splitDelegationSubBatches(uniqueInputs)
-  const totalChunks = batches.length
-  const uniqueVectors: Float32Array[] = []
-  const totalStart = Date.now()
-  const totalChars = inputs.reduce((acc, t) => acc + t.length, 0)
-  const uniqueChars = uniqueInputs.reduce((acc, t) => acc + t.length, 0)
-
-  if (DEBUG_EMBED && uniqueInputs.length !== inputs.length) {
-    console.log('[RAG-DEBUG] Delegation dedupe:', {
-      inputs: inputs.length,
-      unique: uniqueInputs.length,
-      duplicates: inputs.length - uniqueInputs.length,
-    })
-  }
-
-  for (let chunkIndex = 0; chunkIndex < batches.length; chunkIndex++) {
-    const chunk = batches[chunkIndex]
-    const chunkChars = chunk.reduce((acc, t) => acc + t.length, 0)
-    const timeoutMs = computeDelegationTimeoutMs(chunk.length, chunkChars)
-    const chunkStart = Date.now()
-
-    if (DEBUG_EMBED) {
-      console.log('[RAG-DEBUG] Delegation sub-batch start:', {
-        chunkIndex: chunkIndex + 1,
-        totalChunks,
-        size: chunk.length,
-        totalChars: chunkChars,
-        avgChars: Number((chunkChars / Math.max(1, chunk.length)).toFixed(1)),
-        timeoutMs,
-      })
-    }
-
-    const vectors = await requestFirefoxDelegatedBatchChunk(
-      chunk,
-      mode,
-      timeoutMs,
-    )
-    if (vectors.length !== chunk.length) {
-      throw new Error(
-        `Delegated batch size mismatch: expected ${chunk.length}, got ${vectors.length}`,
-      )
-    }
-    uniqueVectors.push(...vectors)
-
-    const chunkMs = Date.now() - chunkStart
-    if (DEBUG_EMBED) {
-      console.log('[RAG-DEBUG] Delegation sub-batch done:', {
-        chunkIndex: chunkIndex + 1,
-        totalChunks,
-        size: chunk.length,
-        totalChars: chunkChars,
-        ms: chunkMs,
-        msPerItem: Number((chunkMs / Math.max(1, chunk.length)).toFixed(1)),
-      })
-    }
-
-    await yieldToWorker()
-  }
-
-  const allVectors = sourceToUniqueIndex.map((idx) => {
-    const vec = uniqueVectors[idx]
-    if (!vec) {
-      throw new Error(`Missing delegated vector at unique index ${idx}`)
-    }
-    return vec
-  })
-
-  const totalMs = Date.now() - totalStart
-  if (DEBUG_EMBED) {
-    console.log('[RAG-DEBUG] Delegation batch complete:', {
-      items: inputs.length,
-      uniqueItems: uniqueInputs.length,
-      subBatches: totalChunks,
-      totalChars,
-      uniqueChars,
-      ms: totalMs,
-      msPerItem: Number((totalMs / Math.max(1, inputs.length)).toFixed(1)),
-      msPer1kChars:
-        totalChars > 0 ? Number((totalMs / (totalChars / 1000)).toFixed(1)) : 0,
-    })
-  }
-
-  return allVectors
-}
-
 async function embedText(
   text: string,
   mode: 'query' | 'document',
@@ -1271,52 +887,7 @@ async function embedText(
   const clean = String(text || '').trim()
   if (!clean) return new Float32Array(outputDim || embedDim || ONNX_DIM)
 
-  // SOTA: Delegate to main thread if Firefox Native ML is available there
-  if (firefoxDelegate) {
-    try {
-      const vec = await embedWithFirefoxDelegate(clean, mode)
-      // Guardrail: Strict Dimension Enforcement
-      return forceDim(vec, outputDim || embedDim || ONNX_DIM)
-    } catch (err: any) {
-      console.warn(
-        '[RAG WORKER] Firefox delegation failed (single), fallback to Wllama:',
-        err?.message,
-      )
-      // Fallback to local Wllama below
-    }
-  }
-
-  // Firefox Native ML backend (browser.trial.ml) - Direct Worker Usage
-  if (backend === 'firefox-native') {
-    if (!firefoxMLEngine) throw new Error('Firefox ML engine not initialized')
-    const input = applyEmbeddingPrefix(clean, mode)
-    const result = await firefoxMLEngine.run({ args: [input] })
-
-    // Extract embedding from result (format may vary)
-    let rawData: number[]
-    if (Array.isArray(result) && Array.isArray(result[0])) {
-      rawData = result[0]
-    } else if (result?.output?.[0]) {
-      rawData = Array.isArray(result.output[0])
-        ? result.output[0]
-        : Array.from(result.output[0].data || [])
-    } else if (result?.data) {
-      rawData = Array.from(result.data)
-    } else {
-      rawData = Array.isArray(result) ? result : []
-    }
-
-    const vec = new Float32Array(rawData.length || embedDim)
-    for (let i = 0; i < rawData.length; i++) vec[i] = rawData[i]
-    normalizeInPlace(vec)
-    const maybe = maybeTruncateEmbedding(vec)
-    return maybe instanceof Float32Array
-      ? maybe
-      : Float32Array.from(maybe as any)
-  }
-
-  // Fallback or explicit Wllama usage
-  if (backend === 'wllama' || firefoxDelegate) {
+  if (backend === 'wllama') {
     if (!wllama && !allowLocalModelDownloads) {
       throw new Error('local_model_download_disabled')
     }
@@ -1618,7 +1189,6 @@ async function initialize(payload: {
   embeddingPrefixes?: { query?: string; document?: string }
   experimentalWebGPU?: boolean // EXPERIMENTAL: Enable WebGPU for 15-30x faster embeddings
   liteMode?: boolean // PHASE 2: Skip embedding for instant import (BM25 only)
-  firefoxDelegate?: boolean // SOTA: Delegate embedding verification to main thread
   config?: { downloadLocalModels?: boolean }
 }) {
   try {
@@ -1639,19 +1209,7 @@ async function initialize(payload: {
       embeddingPrefixDocument = ''
     }
 
-    firefoxDelegate = !!payload.firefoxDelegate
     allowLocalModelDownloads = payload?.config?.downloadLocalModels !== false
-
-    if (firefoxDelegate) {
-      console.log(
-        '[RAG WORKER] ðŸš€ Firefox Delegation Enabled: Embeddings will be computed on Main Thread',
-      )
-      // Set outputDim for E5 Large if delegating?
-      // Native ML default uses multilingual-e5-base (768 dim).
-      // If we delegate, probe/init logic sets the effective dimension.
-      // But valid outputDim might be overwritten later.
-      // Let's assume the main thread handles the model correctly.
-    }
 
     // PHASE 2: Lite mode - Skip all embedding model initialization
     if (payload.liteMode) {
@@ -1681,26 +1239,17 @@ async function initialize(payload: {
     const useExperimentalWebGPU =
       payload?.experimentalWebGPU !== false && webgpuAvailable
 
-    // EXPERIMENTAL: Try Firefox native ML for 2-10x faster embeddings
-    const firefoxNativeAvailable = isFirefox && (await hasFirefoxNativeML())
-
     let nextBackend: Backend
     if (backendHint === 'wllama') {
       nextBackend = 'wllama'
     } else if (backendHint === 'transformers') {
       nextBackend = 'transformers'
-    } else if (backendHint === 'firefox-native') {
-      nextBackend = 'firefox-native'
     } else if (backendHint === 'webgpu' || useExperimentalWebGPU) {
       nextBackend = 'webgpu'
       debugLog('webgpu_detected', {
         available: webgpuAvailable,
         experimental: true,
       })
-    } else if (firefoxNativeAvailable) {
-      // Firefox native ML is 2-10x faster than Wllama WASM
-      nextBackend = 'firefox-native'
-      debugLog('firefox_native_detected', { available: true })
     } else {
       nextBackend = isFirefox ? 'wllama' : 'transformers'
     }
@@ -1708,7 +1257,6 @@ async function initialize(payload: {
     console.log('[RAG WORKER] Backend selection:', {
       nextBackend,
       webgpuAvailable,
-      firefoxNativeAvailable,
       isFirefox,
       backendHint,
     })
@@ -1742,11 +1290,7 @@ async function initialize(payload: {
 
     const { Voy } = await import('voy-search')
 
-    if (
-      backend === 'webgpu' ||
-      backend === 'firefox-native' ||
-      backend === 'wllama'
-    ) {
+    if (backend === 'webgpu' || backend === 'wllama') {
       // EXPERIMENTAL: WebGPU backend for 15-30x faster embeddings
       if (backend === 'webgpu') {
         debugLog('webgpu_init_start', { model: WEBGPU_EMBED_MODEL })
@@ -1789,10 +1333,10 @@ async function initialize(payload: {
               probe?.data instanceof Float32Array
                 ? probe.data
                 : new Float32Array(probe?.data || [])
-            embedDim = probeData.length || FIREFOX_NATIVE_DIM
+            embedDim = probeData.length || WEBGPU_EMBED_DIM
             console.log('[RAG WORKER] âœ… WebGPU embedDim probed:', embedDim)
           } catch {
-            embedDim = FIREFOX_NATIVE_DIM
+            embedDim = WEBGPU_EMBED_DIM
             console.log(
               '[RAG WORKER] âš ï¸ WebGPU dim probe failed, using default:',
               embedDim,
@@ -1817,85 +1361,14 @@ async function initialize(payload: {
         }
       }
 
-      // EXPERIMENTAL: Firefox Native ML (browser.trial.ml) for 2-10x faster embeddings
-      if (backend === 'firefox-native') {
-        console.log(
-          '[RAG WORKER] ðŸš€ EXPERIMENTAL: Initializing Firefox Native ML engine...',
-        )
-        debugLog('firefox_native_init_start', {})
-
-        try {
-          const g = self as any
-          const browserApi = g.browser || g.chrome
-
-          firefoxMLEngine = await browserApi.trial.ml.createEngine({
-            taskName: 'feature-extraction',
-            modelId: FIREFOX_ML_MODEL_ID,
-            modelHub: 'huggingface',
-          })
-
-          try {
-            const probeResult = await firefoxMLEngine.run({ args: ['test'] })
-            const probeData =
-              probeResult?.output?.[0] || probeResult?.[0] || probeResult
-            if (Array.isArray(probeData)) {
-              embedDim = probeData.length
-            } else if (probeData?.data) {
-              embedDim = probeData.data.length
-            } else {
-              embedDim = FIREFOX_NATIVE_DIM
-            }
-            console.log(
-              '[RAG WORKER] âœ… Firefox Native ML embedDim probed:',
-              embedDim,
-            )
-          } catch {
-            embedDim = FIREFOX_NATIVE_DIM
-            console.log(
-              '[RAG WORKER] âš ï¸ Firefox Native ML dim probe failed, using default:',
-              embedDim,
-            )
-          }
-
-          embedder = null
-          wllama = null
-          console.log('[RAG WORKER] âœ… Firefox Native ML engine initialized!')
-          debugLog('firefox_native_init_success', { dim: embedDim })
-        } catch (firefoxErr: any) {
-          console.warn(
-            '[RAG WORKER] âš ï¸ Firefox Native ML failed, falling back to wllama:',
-            firefoxErr?.message,
-          )
-          debugLog('firefox_native_init_failed', {
-            error: String(firefoxErr?.message),
-            fallback: 'wllama',
-          })
-          backend = 'wllama'
-          firefoxMLEngine = null
-        }
-      }
-
-      // SOTA: Lazy Loading for Wllama (common fallback for WebGPU/Native ML or default for Firefox)
       if (backend === 'wllama') {
         embedDim = E5_LARGE_DIM
-        // SOTA v3.12: Eager Initialization on Mode Selection
-        // When user clicks "RAG", we must download the models immediately.
-        // This ensures "Start" is instant and respects user intent (Clicking RAG = "I want RAG").
-        // OPTIMIZATION: If delegating to Main Thread (Firefox Native), DO NOT eagerly load Wllama.
-        // This prevents "Double Loading" (Background loads ONNX, Worker loads GGUF) and saves 500MB+ RAM.
-        const shouldEagerDownload =
-          payload?.config?.downloadLocalModels !== false && !firefoxDelegate
-
-        if (shouldEagerDownload) {
+        if (allowLocalModelDownloads) {
           console.log(
             '[RAG WORKER] ðŸš€ Eager Wllama download: Triggering background fetch...',
           )
           ensureWllama().catch((err) =>
             console.warn('[RAG WORKER] Eager Wllama pre-fetch failed:', err),
-          )
-        } else {
-          console.log(
-            '[RAG WORKER] ðŸ›‘ Eager Wllama download skipped (Delegation Active or User Disabled).',
           )
         }
       }
@@ -2104,8 +1577,7 @@ async function processSection(bookId: string, markdown: string, metadata: any) {
   }
 
   if (!voyChunks || !voyChapters) return
-  // High-performance backends (Firefox, Wllama) use the optimized batch processor
-  if (backend === 'wllama' || backend === 'firefox-native' || firefoxDelegate) {
+  if (backend === 'wllama') {
     return processSectionOptimized(bookId, markdown, metadata)
   }
   if (!embedder) return
@@ -2528,8 +2000,6 @@ async function processSectionOptimized(
       },
     )
 
-    // SOTA: Unified Batch Embedding
-    // Handles Delegation, Native ML, and Fallback seamlessly
     let chunkVectors: Float32Array[] = []
     const sectionSumVec = new Float32Array(embedDim)
     const embedStartedAt = Date.now()
@@ -2810,44 +2280,6 @@ self.onmessage = async (e: MessageEvent<InboundMessage>) => {
           requestId,
           payload: { error: message },
         })
-      }
-      break
-    }
-
-    case 'embedding-response': {
-      const { id, vector, error } = payload
-      const pending = pendingEmbeddings.get(id)
-      if (pending) {
-        pendingEmbeddings.delete(id)
-        if (error) {
-          pending.reject(new Error(error))
-        } else if (vector) {
-          // Convert back to Float32Array if transferred as buffer or array
-          const vec =
-            vector instanceof Float32Array ? vector : new Float32Array(vector)
-          pending.resolve(vec)
-        } else {
-          pending.reject(new Error('Invalid response from main thread'))
-        }
-      }
-      break
-    }
-
-    case 'embedding-batch-response': {
-      const { id, vectors, error } = payload
-      const pending = pendingEmbedBatch.get(id)
-      if (pending) {
-        pendingEmbedBatch.delete(id)
-        if (error) {
-          pending.reject(new Error(error))
-        } else if (vectors && Array.isArray(vectors)) {
-          const chunks = vectors.map((v: any) =>
-            v instanceof Float32Array ? v : new Float32Array(v),
-          )
-          pending.resolve(chunks)
-        } else {
-          pending.reject(new Error('Invalid batch response from main thread'))
-        }
       }
       break
     }

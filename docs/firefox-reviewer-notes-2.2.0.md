@@ -23,6 +23,8 @@ Local reading and ZIP backups require no account. Optional model downloads, loca
 
 ## Review steps
 
+The extension no longer requests the discontinued `trialML` permission or calls the experimental Firefox ML API. Local indexing runs in a worker and retains the existing model download setting.
+
 1. Import a DRM-free EPUB. To generate a sample, run `node scripts/prepare-lumen-launch-demo.mjs` and use `artifacts/lumen-launch/small-pages-quiet-moments.epub`.
 2. Open the contents panel, expand a chapter, click a title and use the back button that appears for seven seconds. Check the font picker, timer visibility and image navigation.
 3. Export and restore a local backup in Settings. Check that Dropbox is unavailable. No cloud credentials are needed to test reading, navigation or backups.

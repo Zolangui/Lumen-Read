@@ -84,64 +84,6 @@ const OpenAIIcon = _OpenAIIcon as any
 
 const AnthropicIcon = _AnthropicIcon as any
 
-// SOTA: Internal component for handling Firefox Permissions
-const PermissionButton = () => {
-  const [status, setStatus] = React.useState<
-    'loading' | 'granted' | 'denied' | 'idle'
-  >('loading')
-
-  React.useEffect(() => {
-    check()
-  }, [])
-
-  const check = async () => {
-    try {
-      const { isFirefoxBrowser, isTrialMLPermissionGranted } = await import(
-        '../lib/ai/firefoxMLState'
-      )
-      if (!isFirefoxBrowser()) {
-        setStatus('granted') // Not relevant for non-firefox, hide button
-        return
-      }
-      const granted = await isTrialMLPermissionGranted()
-      setStatus(granted ? 'granted' : 'idle')
-    } catch {
-      setStatus('idle')
-    }
-  }
-
-  const request = async () => {
-    try {
-      setStatus('loading')
-      const { requestTrialMLPermissionSync } = await import(
-        '../lib/ai/firefoxMLState'
-      )
-      const granted = await requestTrialMLPermissionSync()
-      setStatus(granted ? 'granted' : 'denied')
-    } catch (e) {
-      console.error(e)
-      setStatus('denied')
-    }
-  }
-
-  if (status === 'granted' || status === 'loading') return null
-
-  return (
-    <div className="bg-primary/5 border-primary/10 flex items-center justify-between gap-3 rounded-xl border p-3">
-      <div className="text-primary flex items-center gap-2">
-        <span className="text-lg">🚀</span>
-        <span className="text-xs font-bold">Firefox Native AI</span>
-      </div>
-      <button
-        onClick={request}
-        className="bg-primary hover:bg-primary-dark rounded-lg px-3 py-1.5 text-[10px] font-bold text-white shadow-sm transition-colors"
-      >
-        {status === 'denied' ? 'Try Again' : 'Grant Permission'}
-      </button>
-    </div>
-  )
-}
-
 const TABS = ['General', 'Persona', 'Advanced'] as const
 type Tab = typeof TABS[number]
 
@@ -1676,12 +1618,6 @@ export const AISettingsPanel: React.FC<{
                     />
                   </div>
                 </div>
-
-                {settings.downloadLocalModels && (
-                  <div className="animate-in fade-in slide-in-from-top-1">
-                    <PermissionButton />
-                  </div>
-                )}
 
                 <div className="bg-border-light dark:bg-border-dark h-px opacity-50" />
 

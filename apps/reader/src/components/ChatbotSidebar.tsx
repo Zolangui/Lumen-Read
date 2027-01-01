@@ -19,10 +19,6 @@ import { db } from '../db'
 import { useChatbot } from '../hooks'
 import { useTranslation } from '../hooks/useTranslation'
 import {
-  shouldShowFirefoxMLModal,
-  isFirefoxBrowser,
-} from '../lib/ai/firefoxMLState'
-import {
   getFastTextStatus,
   getFastTextWarning,
   langLabel,
@@ -30,7 +26,7 @@ import {
   preloadFastText,
 } from '../lib/ai/language'
 import { LLMService } from '../lib/ai/llm'
-import { RAGService, resetFirefoxMLCache } from '../lib/ai/rag'
+import { RAGService } from '../lib/ai/rag'
 import { getSlmStatus, getSlmWarning, preloadSlm } from '../lib/ai/rewriter'
 import { reader, useReaderSnapshot } from '../models'
 import { useAISettings } from '../state'
@@ -38,7 +34,6 @@ import { useAISettings } from '../state'
 import { AISettingsPanel } from './AISettingsPanel'
 import { IconButton } from './Button'
 import { ChatMessage } from './ChatMessage'
-import { FirefoxMLModal } from './FirefoxMLModal'
 import { StatusIndicator } from './StatusIndicator'
 import { LumenSparkleIcon } from './icons/ProviderIcons'
 
@@ -94,8 +89,6 @@ export const ChatbotSidebar: React.FC<{ className?: string }> = ({
   const [fastTextWarning, setFastTextWarning] = useState<string | null>(
     getFastTextWarning(),
   )
-  const [showFirefoxMLModal, setShowFirefoxMLModal] = useState(false)
-  const firefoxMLChecked = useRef(false)
   const chatSessions = readerSnap.focusedBookTab?.book.chatSessions || []
   const activeChatId =
     readerSnap.focusedBookTab?.book.activeChatId || chatSessions[0]?.id
@@ -114,18 +107,6 @@ export const ChatbotSidebar: React.FC<{ className?: string }> = ({
   useEffect(() => {
     setForceSetup(!hasApiKey)
   }, [hasApiKey])
-
-  // SOTA: Show Firefox ML consent modal when sidebar opens
-  useEffect(() => {
-    if (
-      isFirefoxBrowser() &&
-      !firefoxMLChecked.current &&
-      shouldShowFirefoxMLModal()
-    ) {
-      firefoxMLChecked.current = true
-      setShowFirefoxMLModal(true)
-    }
-  }, []) // Run once on mount
 
   useEffect(() => {
     const handler = (e: any) => {
@@ -580,16 +561,6 @@ export const ChatbotSidebar: React.FC<{ className?: string }> = ({
   const handleReindex = async () => {
     if (!currentBook || isIndexing) return
 
-    // SOTA: Show Firefox ML consent modal before indexing if needed
-    if (
-      isFirefoxBrowser() &&
-      !firefoxMLChecked.current &&
-      shouldShowFirefoxMLModal()
-    ) {
-      firefoxMLChecked.current = true
-      setShowFirefoxMLModal(true)
-    }
-
     const fileRecord = await db?.files.get(currentBook.id)
     if (!fileRecord) {
       setIndexError(t('index.file_missing'))
@@ -970,18 +941,6 @@ export const ChatbotSidebar: React.FC<{ className?: string }> = ({
           />
         </div>
       )}
-
-      {/* Firefox Native ML Consent Modal */}
-      <FirefoxMLModal
-        isOpen={showFirefoxMLModal}
-        onClose={(enabled) => {
-          setShowFirefoxMLModal(false)
-          if (enabled) {
-            // Reset cache to re-probe Firefox ML on next request
-            resetFirefoxMLCache()
-          }
-        }}
-      />
     </div>
   )
 }

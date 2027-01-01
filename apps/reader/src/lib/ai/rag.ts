@@ -8,10 +8,6 @@ import { fileToEpub } from '../../file'
 import { storageGetString, storageRemove, storageSetString } from '../storage'
 
 import { AI_CONFIG } from './config'
-import {
-  isTrialMLPermissionGranted,
-  isFirefoxMLApiPresent,
-} from './firefoxMLState'
 import { normalizeLangForRAG } from './language'
 import {
   createModelHealthState,
@@ -51,35 +47,6 @@ const FIREFOX_EMBED_PREFIXES = (AI_CONFIG as any)
   .embeddingModelFirefoxPrefixes as
   | { query?: string; document?: string }
   | undefined
-const FIREFOX_NATIVE_ML_MODEL_ID = AI_CONFIG.embeddingModelFirefoxNative
-const FIREFOX_NATIVE_MODEL_ID_PATTERN =
-  /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)?$/
-
-function resolveFirefoxNativeModelId(candidate?: string): string {
-  const modelId = String(candidate || '').trim()
-  if (
-    modelId &&
-    FIREFOX_NATIVE_MODEL_ID_PATTERN.test(modelId) &&
-    !modelId.includes('@') &&
-    !/gguf/i.test(modelId)
-  ) {
-    return modelId
-  }
-  return FIREFOX_NATIVE_ML_MODEL_ID
-}
-
-function forceEmbeddingDim(
-  vec: Float32Array,
-  targetDim?: number,
-): Float32Array {
-  const target = Number(targetDim)
-  if (!Number.isFinite(target) || target <= 0) return vec
-  if (vec.length === target) return vec
-  if (vec.length > target) return vec.slice(0, target)
-  const out = new Float32Array(target)
-  out.set(vec)
-  return out
-}
 
 const getEmbeddingConfig = () => {
   if (isFirefoxRuntime() && FIREFOX_EMBED_MODEL_ID && FIREFOX_EMBED_MODEL_URL) {
@@ -184,169 +151,6 @@ const saveEmbeddingWarning = (warning: string | null) => {
   else void storageRemove(key)
 }
 
-// ============================================================================
-// SOTA 2026: Firefox Native ML API (browser.trial.ml)
-// Runs embeddings in native C++ process, 2-10x faster than WASM
-// NOTE: browser.trial.ml is ONLY accessible in background scripts.
-// Permission and consent are now handled by firefoxMLState.ts + FirefoxMLModal
-// ============================================================================
-
-let firefoxMLAvailable: boolean | null = null
-
-function isFirefoxMLBackgroundUnavailableError(err: any): boolean {
-  const msg = String(err?.message || err || '')
-  return (
-    /Receiving end does not exist/i.test(msg) ||
-    /Could not establish connection/i.test(msg)
-  )
-}
-
-function isEngineAlreadyCreatedErrorMessage(msg: string): boolean {
-  return /engine already created/i.test(msg)
-}
-
-function shouldDisableFirefoxMLPath(msg: string): boolean {
-  return (
-    /Receiving end does not exist/i.test(msg) ||
-    /Could not establish connection/i.test(msg) ||
-    /Firefox ML not available/i.test(msg)
-  )
-}
-
-/**
- * Detect if browser.trial.ml is available via the background script.
- * Returns cached result if already checked.
- */
-async function hasFirefoxNativeML(): Promise<boolean> {
-  if (firefoxMLAvailable !== null) return firefoxMLAvailable
-
-  try {
-    // Check permission first
-    const hasPermission = await isTrialMLPermissionGranted()
-    console.log('[RAG] trialML permission granted:', hasPermission)
-
-    if (!hasPermission) {
-      console.log('[RAG] Firefox Native ML: trialML permission not granted')
-      firefoxMLAvailable = false
-      return false
-    }
-
-    // Check if API is present in background
-    const apiPresent = await isFirefoxMLApiPresent()
-    console.log('[RAG] Firefox Native ML API present:', apiPresent)
-
-    firefoxMLAvailable = apiPresent
-    return apiPresent
-  } catch (err: any) {
-    console.log('[RAG] Firefox Native ML check error:', err?.message)
-    firefoxMLAvailable = false
-    return false
-  }
-}
-
-/**
- * Reset Firefox ML availability cache (call after permission granted)
- */
-export function resetFirefoxMLCache(): void {
-  firefoxMLAvailable = null
-}
-
-/**
- * Perform embedding using Firefox Native ML API via background script.
- * Returns Float32Array embedding vector.
- */
-async function embedWithFirefoxML(
-  text: string,
-  modelId: string,
-  prefix?: string,
-): Promise<Float32Array> {
-  const nativeModelId = resolveFirefoxNativeModelId(modelId)
-  if (nativeModelId !== modelId) {
-    console.log(
-      '[RAG] Adjusted Firefox ML modelId for native API compatibility:',
-      {
-        requestedModelId: modelId,
-        nativeModelId,
-      },
-    )
-  }
-  console.log('[RAG] embedWithFirefoxML called:', {
-    modelId: nativeModelId,
-    textLen: text.length,
-    prefix,
-  })
-
-  const browserApi = (window as any).browser || (window as any).chrome
-  if (!browserApi?.runtime?.sendMessage) {
-    console.error('[RAG] No runtime.sendMessage available')
-    throw new Error('No runtime.sendMessage available')
-  }
-
-  console.log('[RAG] Sending firefox-ml-embed to background...')
-
-  // Send embedding request to background script
-  let response: any
-  try {
-    response = await browserApi.runtime.sendMessage({
-      type: 'firefox-ml-embed',
-      payload: { text, modelId: nativeModelId, prefix },
-    })
-  } catch (err: any) {
-    if (isFirefoxMLBackgroundUnavailableError(err)) {
-      // Background script endpoint is unavailable right now.
-      // Disable Native ML path for this runtime session and fall back gracefully.
-      firefoxMLAvailable = false
-    }
-    throw err
-  }
-
-  console.log('[RAG] Background response:', response)
-
-  if (response?.error) {
-    const errMsg = String(response.error)
-    console.error('[RAG] Background returned error:', errMsg)
-
-    // Transient/race-safe retry: engine may already exist while background key cache was cold.
-    if (isEngineAlreadyCreatedErrorMessage(errMsg)) {
-      console.warn(
-        '[RAG] Retrying Firefox ML embed after engine-already-created signal...',
-      )
-      const retry = await browserApi.runtime.sendMessage({
-        type: 'firefox-ml-embed',
-        payload: { text, modelId: nativeModelId, prefix },
-      })
-      console.log('[RAG] Background retry response:', retry)
-      if (retry?.embedding) {
-        return new Float32Array(retry.embedding)
-      }
-      if (retry?.error) {
-        const retryMsg = String(retry.error)
-        if (shouldDisableFirefoxMLPath(retryMsg)) {
-          firefoxMLAvailable = false
-        }
-        throw new Error(retryMsg)
-      }
-      throw new Error('No embedding in retry response')
-    }
-
-    if (shouldDisableFirefoxMLPath(errMsg)) {
-      firefoxMLAvailable = false // disable only when endpoint/path is truly unavailable
-    }
-    throw new Error(errMsg)
-  }
-
-  if (!response?.embedding) {
-    console.error('[RAG] No embedding in response:', response)
-    throw new Error('No embedding in response')
-  }
-
-  console.log(
-    '[RAG] Firefox ML embedding received, length:',
-    response.embedding.length,
-  )
-  return new Float32Array(response.embedding)
-}
-
 // (Blob workers + `unsafe-eval` are blocked in AMO-safe builds).
 
 export class IndexCompatibilityError extends Error {
@@ -396,10 +200,6 @@ export class RAGService {
       ? 'warning'
       : 'ready'
     : 'unknown'
-  private static deferEmbedReadyCount = 0
-  private static firefoxWarmupInFlight: Promise<void> | null = null
-  private static firefoxWarmupInFlightModelId: string | null = null
-  private static firefoxWarmupReadyModelId: string | null = null
   private static embeddingLastError: string | null = null
   private static embeddingReasonCode: ModelReasonCode = 'none'
   private static emitEmbeddingStatus(
@@ -850,98 +650,14 @@ export class RAGService {
     }
   }
 
-  private static async warmupFirefoxNativeML(
-    modelId: string,
-    timeoutMs = 300_000,
-  ): Promise<void> {
-    const browserApi = (globalThis as any).browser || (globalThis as any).chrome
-    if (!browserApi?.runtime?.sendMessage) {
-      throw new Error('firefox_ml_warmup_runtime_unavailable')
-    }
-
-    const nativeModelId = resolveFirefoxNativeModelId(modelId)
-    if (RAGService.firefoxWarmupReadyModelId === nativeModelId) {
-      return
-    }
-    if (
-      RAGService.firefoxWarmupInFlight &&
-      RAGService.firefoxWarmupInFlightModelId === nativeModelId
-    ) {
-      return RAGService.firefoxWarmupInFlight
-    }
-
-    const warmupPromise = (async () => {
-      console.log('[RAG] Warming up Firefox ML engine...')
-
-      let timeoutHandle: ReturnType<typeof setTimeout> | null = null
-      try {
-        const response = (await Promise.race([
-          browserApi.runtime.sendMessage({
-            type: 'firefox-ml-embed',
-            payload: { text: 'warmup', modelId: nativeModelId },
-          }),
-          new Promise((_, reject) => {
-            timeoutHandle = setTimeout(
-              () => reject(new Error('firefox_ml_warmup_timeout')),
-              timeoutMs,
-            )
-          }),
-        ])) as any
-
-        if (response?.error) {
-          throw new Error(String(response.error))
-        }
-
-        RAGService.firefoxWarmupReadyModelId = nativeModelId
-        console.log('[RAG] Firefox ML warmup complete')
-      } catch (err: any) {
-        if (isFirefoxMLBackgroundUnavailableError(err)) {
-          // Background listener dropped (common during dev reload / worker restart).
-          // Mark Native ML unavailable so subsequent flows skip delegation.
-          firefoxMLAvailable = false
-          throw new Error('firefox_ml_background_unavailable')
-        }
-        throw err
-      } finally {
-        if (timeoutHandle) clearTimeout(timeoutHandle)
-      }
-    })()
-
-    RAGService.firefoxWarmupInFlightModelId = nativeModelId
-    RAGService.firefoxWarmupInFlight = warmupPromise
-
-    try {
-      await warmupPromise
-    } finally {
-      if (RAGService.firefoxWarmupInFlight === warmupPromise) {
-        RAGService.firefoxWarmupInFlight = null
-        RAGService.firefoxWarmupInFlightModelId = null
-      }
-    }
-  }
   static async preloadEmbeddings(
     locale = 'en',
     options?: { downloadLocalModels?: boolean },
   ): Promise<void> {
     const allowDownload = options?.downloadLocalModels !== false
-    // DIAGNOSTIC: Check Firefox ML availability (no auto-request)
-    // Permission is now handled by FirefoxMLModal component
-    let mlAvailable = false
-    if (isFirefoxRuntime()) {
-      console.log('[RAG] Firefox detected. Checking Native ML status...')
-      mlAvailable = await hasFirefoxNativeML()
-      console.log('[RAG] Firefox Native ML available:', mlAvailable)
-    }
-
     const embedConfig = getEmbeddingConfig()
     const inst = RAGService.getInstance()
     const ragLocale = normalizeLangForRAG(locale, 'en')
-    const shouldWarmupNative = mlAvailable && allowDownload
-    let warmupStarted = false
-    if (shouldWarmupNative) {
-      RAGService.deferEmbedReadyCount += 1
-    }
-
     try {
       const shouldShowDownloading =
         RAGService.embeddingStatus === 'unknown' ||
@@ -957,34 +673,10 @@ export class RAGService {
           downloadLocalModels: allowDownload,
         },
       )
-      if (shouldWarmupNative) {
-        warmupStarted = true
-        await RAGService.warmupFirefoxNativeML(embedConfig.id)
-      }
       RAGService.emitReadyStatus()
     } catch (err: any) {
       const msg = String(err?.message || err)
-      if (warmupStarted) {
-        if (msg.includes('firefox_ml_background_unavailable')) {
-          // Non-fatal: keep UX smooth and use worker fallback without noisy warning.
-          console.warn(
-            '[RAG] Firefox ML background unavailable during warmup. Falling back to worker embeddings.',
-          )
-          RAGService.emitReadyStatus()
-          return
-        }
-        // Warmup failures are non-fatal; keep model operational with warning/fallback.
-        RAGService.emitEmbeddingError(`warmup_timeout: ${msg}`, 'preload')
-      } else {
-        RAGService.emitEmbeddingError(msg, 'preload')
-      }
-    } finally {
-      if (shouldWarmupNative) {
-        RAGService.deferEmbedReadyCount = Math.max(
-          0,
-          RAGService.deferEmbedReadyCount - 1,
-        )
-      }
+      RAGService.emitEmbeddingError(msg, 'preload')
     }
   }
 
@@ -1065,96 +757,7 @@ export class RAGService {
             this.embedInitReject = null
             resolve()
           }
-          if (RAGService.deferEmbedReadyCount > 0) {
-            console.log(
-              '[RAG] Delaying ready status until Firefox ML warmup completes...',
-            )
-          } else {
-            RAGService.emitReadyStatus()
-          }
-          return
-        }
-
-        if (type === 'request-embedding-batch') {
-          console.log('[RAG-MAIN-DEBUG] Batch request from worker')
-          const batchId = Number(payload?.id)
-
-          const browser =
-            (globalThis as any).browser || (globalThis as any).chrome
-          console.log(
-            '[RAG-MAIN-DEBUG] Forwarding batch to background script...',
-            { count: payload.texts.length },
-          )
-
-          browser.runtime
-            .sendMessage({
-              type: 'firefox-ml-embed-batch',
-              payload: {
-                texts: payload.texts,
-                modelId: resolveFirefoxNativeModelId(payload?.modelId),
-              },
-            })
-            .then((response: any) => {
-              if (response?.error) {
-                console.log(
-                  '[RAG-MAIN-DEBUG] Background returned error:',
-                  response.error,
-                )
-                this.embedWorker?.postMessage({
-                  type: 'embedding-batch-response',
-                  payload: { id: batchId, error: response.error },
-                })
-              } else if (Array.isArray(response)) {
-                console.log(
-                  '[RAG-MAIN-DEBUG] Background returned vectors. Count:',
-                  response.length,
-                )
-                const vectors = response.map((v: any) => new Float32Array(v))
-                this.embedWorker?.postMessage({
-                  type: 'embedding-batch-response',
-                  payload: { id: batchId, vectors },
-                })
-              } else {
-                this.embedWorker?.postMessage({
-                  type: 'embedding-batch-response',
-                  payload: {
-                    id: batchId,
-                    error: 'Invalid response from background',
-                  },
-                })
-              }
-            })
-            .catch((err: any) => {
-              console.log('[RAG-MAIN-DEBUG] runtime.sendMessage failed:', err)
-              if (isFirefoxMLBackgroundUnavailableError(err)) {
-                firefoxMLAvailable = false
-              }
-              this.embedWorker?.postMessage({
-                type: 'embedding-batch-response',
-                payload: { id: batchId, error: err.message || String(err) },
-              })
-            })
-          return
-        }
-        if (type === 'request-embedding') {
-          // SOTA: Worker requesting main-thread embedding (Firefox Native ML)
-          const { id, text, modelId } = payload
-          embedWithFirefoxML(text, modelId)
-            .then((vec) => {
-              this.embedWorker?.postMessage(
-                {
-                  type: 'embedding-response',
-                  payload: { id, vector: vec },
-                },
-                [vec.buffer],
-              )
-            })
-            .catch((err) => {
-              this.embedWorker?.postMessage({
-                type: 'embedding-response',
-                payload: { id, error: String(err?.message || err) },
-              })
-            })
+          RAGService.emitReadyStatus()
           return
         }
 
@@ -1187,7 +790,6 @@ export class RAGService {
     embedConfig: ReturnType<typeof getEmbeddingConfig>,
     locale: string,
     truncateDim?: number,
-    firefoxDelegate?: boolean,
     options?: { downloadLocalModels?: boolean },
   ) {
     const prefixes = (embedConfig as any).prefixes || {}
@@ -1198,7 +800,6 @@ export class RAGService {
       String(url),
       String(truncateDim || ''),
       String(locale || ''),
-      `delegate:${firefoxDelegate ? '1' : '0'}`,
       `download:${options?.downloadLocalModels !== false ? '1' : '0'}`,
       `q:${String(prefixes.query || '')}`,
       `d:${String(prefixes.document || '')}`,
@@ -1209,7 +810,6 @@ export class RAGService {
     embedConfig: ReturnType<typeof getEmbeddingConfig>,
     locale: string,
     truncateDim?: number,
-    firefoxDelegate?: boolean,
     options?: { downloadLocalModels?: boolean },
   ) {
     const payload: any = {
@@ -1217,7 +817,6 @@ export class RAGService {
       modelId: embedConfig.id,
       locale,
       truncateDim: truncateDim || embedConfig.dim,
-      firefoxDelegate,
       config: {
         downloadLocalModels: options?.downloadLocalModels !== false,
       },
@@ -1247,15 +846,7 @@ export class RAGService {
     truncateDim?: number,
     options?: { downloadLocalModels?: boolean },
   ): Promise<void> {
-    const isFirefox = isFirefoxRuntime()
-    const hasNativeML = isFirefox ? await hasFirefoxNativeML() : false
-    const key = this.embeddingInitKey(
-      embedConfig,
-      locale,
-      truncateDim,
-      hasNativeML,
-      options,
-    )
+    const key = this.embeddingInitKey(embedConfig, locale, truncateDim, options)
     if (this.embedInitPromise && this.embedInitKey === key) {
       return this.embedInitPromise
     }
@@ -1274,7 +865,6 @@ export class RAGService {
         embedConfig,
         locale,
         truncateDim,
-        hasNativeML,
         options,
       ),
     })
@@ -1289,44 +879,6 @@ export class RAGService {
     locale: string,
     truncateDim?: number,
   ): Promise<Float32Array> {
-    // SOTA 2026: Try Firefox Native ML first (main thread, 2-10x faster)
-    const isFirefox = isFirefoxRuntime()
-    const hasNativeML = isFirefox ? await hasFirefoxNativeML() : false
-
-    console.log('[RAG] embedInWorker check:', { isFirefox, hasNativeML })
-
-    if (isFirefox && hasNativeML) {
-      console.log('[RAG] ðŸš€ Attempting Firefox Native ML embedding...')
-      try {
-        // Determine prefix based on mode
-        const prefixes = (embedConfig as any).prefixes || {}
-        const prefix = mode === 'query' ? prefixes.query : prefixes.document
-
-        // Use a compatible model ID for browser.trial.ml
-        // The API expects a native HF model id, not GGUF repo variants.
-        const modelId = resolveFirefoxNativeModelId(embedConfig.id)
-
-        const embedding = await embedWithFirefoxML(text, modelId, prefix)
-
-        console.log('[RAG] âœ… Firefox Native ML embedding success!')
-
-        // Enforce requested output dimension for index/query compatibility.
-        return forceEmbeddingDim(embedding, truncateDim)
-      } catch (err: any) {
-        console.warn(
-          '[RAG] âš ï¸ Firefox Native ML failed, falling back to worker:',
-          err?.message,
-        )
-        // Fall through to worker-based embedding
-      }
-    } else {
-      console.log(
-        '[RAG] â„¹ï¸ Skipping Firefox ML:',
-        isFirefox ? 'not available' : 'not Firefox',
-      )
-    }
-
-    // Fallback: Use worker-based embedding (wllama/ONNX)
     await this.ensureEmbeddingWorkerInitialized(
       embedConfig,
       locale,
@@ -1427,9 +979,6 @@ export class RAGService {
       }
     }
 
-    const isFirefox = isFirefoxRuntime()
-    const hasNativeML = isFirefox ? await hasFirefoxNativeML() : false
-
     return new Promise<void>((resolve, reject) => {
       const cleanup = () => {
         if (flushTimer) clearTimeout(flushTimer)
@@ -1456,105 +1005,6 @@ export class RAGService {
               RAGService.handleEmbeddingError(data)
               break
 
-            case 'request-embedding': {
-              // Worker requesting main-thread embedding (Firefox Native ML)
-              const { id, text, modelId } = payload
-              embedWithFirefoxML(text, modelId)
-                .then((vec) => {
-                  worker.postMessage(
-                    {
-                      type: 'embedding-response',
-                      payload: { id, vector: vec },
-                    },
-                    [vec.buffer],
-                  )
-                })
-                .catch((err) => {
-                  worker.postMessage({
-                    type: 'embedding-response',
-                    payload: { id, error: String(err?.message || err) },
-                  })
-                })
-              break
-            }
-
-            case 'request-embedding-batch': {
-              // SOTA: Two-Layer Batching (Worker -> Main -> Background)
-              const { id, texts, mode } = payload
-              const modelId = resolveFirefoxNativeModelId(
-                payload?.modelId || embedConfig.id,
-              )
-              const timerLabel = `[RAG] Batch Embed (${texts.length} items)`
-              const debugBatchLogs = process.env.NODE_ENV !== 'production'
-              if (debugBatchLogs) {
-                console.time(timerLabel)
-              }
-
-              // Send to background script in a single message
-              const browser =
-                (globalThis as any).browser || (globalThis as any).chrome
-              if (debugBatchLogs) {
-                console.log(
-                  '[RAG] Sending firefox-ml-embed-batch to background',
-                )
-              }
-              browser.runtime
-                .sendMessage({
-                  type: 'firefox-ml-embed-batch',
-                  payload: { texts, modelId, mode },
-                })
-                .then((resp: any) => {
-                  if (debugBatchLogs) {
-                    console.timeEnd(timerLabel)
-                    console.log(
-                      '[RAG] Received response from background script for batch embedding.',
-                    )
-                  }
-                  // 1. Handle explicit error from background
-                  if (resp?.error) {
-                    throw new Error(String(resp.error))
-                  }
-
-                  // 2. Validate response shape
-                  if (!Array.isArray(resp)) {
-                    throw new Error(
-                      `Invalid batch response: ${Object.prototype.toString.call(
-                        resp,
-                      )}`,
-                    )
-                  }
-
-                  // 3. Convert potential number[][] to Float32Array[]
-                  // Background sends transferable arrays (vectors of numbers)
-                  const vectors = resp.map((v: any) =>
-                    v instanceof Float32Array ? v : new Float32Array(v),
-                  )
-
-                  // 4. Transfer multiple buffers safely
-                  const buffers = vectors.map((v) => v.buffer)
-                  worker.postMessage(
-                    {
-                      type: 'embedding-batch-response',
-                      payload: { id, vectors },
-                    },
-                    buffers,
-                  )
-                })
-                .catch((err: any) => {
-                  if (debugBatchLogs) {
-                    console.timeEnd(timerLabel)
-                  }
-                  if (isFirefoxMLBackgroundUnavailableError(err)) {
-                    firefoxMLAvailable = false
-                  }
-                  console.error('[RAG] Batch delegation failed:', err)
-                  worker.postMessage({
-                    type: 'embedding-batch-response',
-                    payload: { id, error: String(err?.message || err) },
-                  })
-                })
-              break
-            }
             case 'initialized':
               RAGService.emitReadyStatus()
               detectedDim = payload.dim || 384
@@ -1769,7 +1219,6 @@ export class RAGService {
         modelId: embedConfig.id,
         locale: ragLocale,
         truncateDim: embedConfig.dim,
-        firefoxDelegate: hasNativeML, // SOTA: Pass delegation flag to index worker
       }
       if (
         embedConfig.backend === 'wllama' ||
@@ -1797,13 +1246,6 @@ export class RAGService {
         type: 'init',
         payload: workerInitPayload,
       })
-
-      // SOTA: Warmup the engine immediately after init
-      if (hasNativeML && !liteMode) {
-        RAGService.warmupFirefoxNativeML(embedConfig.id).catch(() => {
-          // Non-fatal during indexing flow; embed fallback remains operational.
-        })
-      }
     })
   }
 

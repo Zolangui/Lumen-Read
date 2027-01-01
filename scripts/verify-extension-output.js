@@ -65,6 +65,12 @@ function verifyExtensionOutput(directory, expectedVersion) {
   const consent =
     manifest.browser_specific_settings?.gecko?.data_collection_permissions
   if (manifest.browser_specific_settings?.gecko) {
+    for (const key of ['permissions', 'optional_permissions']) {
+      assert(
+        !manifest[key]?.includes('trialML'),
+        `Firefox cannot use trialML in ${key}`,
+      )
+    }
     assert(consent, 'Firefox data declaration missing')
     assert.deepEqual(
       consent.required,
