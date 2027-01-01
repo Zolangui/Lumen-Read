@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   createPaginationLifecycleArtifacts,
   buildLayoutAtlas,
   LAYOUT_ATLAS_VERSION,
+  LayoutMeasurementSession,
   recordPaginationGeometryArtifact,
   SECTION_LAYOUT_MEASUREMENT_VERSION,
 } from '@flow/epubjs'
@@ -12,6 +13,8 @@ import {
   isUsableLayoutAtlas,
   layoutAtlasMatchesVisiblePaginationArtifacts,
   layoutViewportPagesForPosition,
+  measureLayoutAtlas,
+  type LayoutAtlasMeasurementInput,
 } from '../src/lib/layout-atlas'
 
 const revision = 'sha256:book-v1'
@@ -51,6 +54,49 @@ function atlasFixture() {
 }
 
 describe('layout Atlas cache validation', () => {
+  it('resumes interrupted work only for the same publication, viewport and font', async () => {
+    const input: LayoutAtlasMeasurementInput = {
+      book: {} as LayoutAtlasMeasurementInput['book'],
+      rendition: {
+        manager: { settings: {}, layout: { name: 'reflowable', settings: {} } },
+        settings: { spread: 'none' },
+        getPaginationGeometryPipelineFingerprint: () => '[]',
+        getPaginationLifecycle: () => undefined,
+      } as unknown as LayoutAtlasMeasurementInput['rendition'],
+      checkpoint: { sections: [] },
+      viewport: { width: 800, height: 600 },
+      publicationRevision: revision,
+    }
+    const resumed: number[] = []
+    const measurement = atlasFixture().measurements[0]!
+    const measure = vi
+      .spyOn(LayoutMeasurementSession.prototype, 'measure')
+      .mockImplementation(async (options) => {
+        const length = options?.completedSections?.length ?? 0
+        resumed.push(length)
+        if (!length)
+          options?.onProgress?.({ completed: 1, total: 2, measurement })
+        throw new DOMException('Interrupted', 'AbortError')
+      })
+    const interrupt = () =>
+      expect(measureLayoutAtlas(input)).rejects.toMatchObject({
+        name: 'AbortError',
+      })
+    try {
+      await interrupt()
+      await interrupt()
+      input.viewport.width = 900
+      await interrupt()
+      input.typography = { fontFamily: 'serif' }
+      await interrupt()
+      input.publicationRevision = 'sha256:new-edition'
+      await interrupt()
+      expect(resumed).toEqual([0, 1, 0, 0, 0])
+    } finally {
+      measure.mockRestore()
+    }
+  })
+
   it('accepts a complete Atlas for the same publication revision', () => {
     expect(isUsableLayoutAtlas(atlasFixture(), revision)).toBe(true)
   })

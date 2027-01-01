@@ -213,12 +213,38 @@ export const canUseDropboxPkce = () => {
   return !!identity?.launchWebAuthFlow && !!identity?.getRedirectURL
 }
 
+// The Firefox package only declares Dropbox access when OAuth is configured.
+// Web and Chromium builds keep their existing authorization flows.
+function dropboxOrigins() {
+  const gecko = (globalThis as any).browser?.runtime?.getManifest?.()
+    ?.browser_specific_settings?.gecko
+  if (!gecko) return []
+  if (
+    !gecko.data_collection_permissions?.optional?.includes(
+      'technicalAndInteraction',
+    )
+  )
+    return null
+  return ['https://api.dropboxapi.com/*', 'https://content.dropboxapi.com/*']
+}
+
+export function isDropboxAvailable() {
+  return dropboxOrigins() !== null
+}
+
 export function hasDropboxDataPermission(): Promise<boolean> {
-  return hasExtensionPermissions([], DROPBOX_DATA_PERMISSIONS)
+  const origins = dropboxOrigins()
+  return origins === null
+    ? Promise.resolve(false)
+    : hasExtensionPermissions(origins, DROPBOX_DATA_PERMISSIONS)
 }
 
 export async function authorizeDropboxWithPkce(): Promise<void> {
-  if (!(await requestExtensionPermissions([], DROPBOX_DATA_PERMISSIONS))) {
+  const origins = dropboxOrigins()
+  if (
+    !origins ||
+    !(await requestExtensionPermissions(origins, DROPBOX_DATA_PERMISSIONS))
+  ) {
     throw new DropboxConsentDeniedError()
   }
   if (!isBrowser()) throw new Error('Auth only available in browser')
@@ -312,7 +338,7 @@ export async function authorizeDropbox(): Promise<void> {
 
 let _refreshReq: Promise<void> | undefined
 export async function ensureDropboxAccessToken(): Promise<void> {
-  if (!(await hasExtensionPermissions([], DROPBOX_DATA_PERMISSIONS))) {
+  if (!(await hasDropboxDataPermission())) {
     throw new Error('Dropbox transmission permission required')
   }
   const client = getDropboxClient()

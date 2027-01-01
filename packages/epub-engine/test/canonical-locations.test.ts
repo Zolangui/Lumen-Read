@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
+
 import Book from '../src/book'
 import CanonicalLocations from '../src/canonical-locations'
 import Section from '../src/section'
-import { getFixtureUrl, parseXML } from './helpers'
 import type Spine from '../src/spine'
 import type { RequestFunction, SpineItem } from '../src/types'
+
+import { getFixtureUrl, parseXML } from './helpers'
 
 function makeSection(
   index: number,
@@ -261,6 +263,40 @@ describe('CanonicalLocations', () => {
     expect(section.document).toBeUndefined()
   })
 
+  it('indexes mixed siblings with the same CFIs as individual DOM ranges', async () => {
+    const section = makeSection(0, 'chapter.xhtml')
+    const doc = documentFor(
+      '<div id="part">before<!-- skip --><b>A😀B</b> middle <i>C</i> after<img src="a.png"/></div>',
+    )
+    const locations = new CanonicalLocations(
+      spineWith(section),
+      async () => doc,
+    )
+    const { index } = await locations.generate({ markerCodePointInterval: 1 })
+    const expected: string[] = []
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = node.textContent!
+      let offset = expected.length ? Array.from(text)[0]?.length ?? 0 : 0
+      while (offset <= text.length) {
+        const range = doc.createRange()
+        range.setStart(node, offset)
+        range.collapse(true)
+        expected.push(section.cfiFromRange(range))
+        if (offset === text.length) break
+        offset += text.codePointAt(offset)! > 0xffff ? 2 : 1
+      }
+    }
+    expect(
+      index.markers
+        .filter((m) => m.canonicalPosition.kind === 'text')
+        .map((m) => m.cfi),
+    ).toEqual(expected)
+    expect(index.markers.at(-1)?.cfi).toBe(
+      section.cfiFromElement(doc.querySelector('img')!),
+    )
+  })
+
   it('resolves a CFI to an exact canonical position and caches only its active source section', async () => {
     const section = makeSection(0, 'chapter.xhtml')
     const request = vi.fn(() =>
@@ -276,7 +312,10 @@ describe('CanonicalLocations', () => {
     if (!marker)
       throw new Error('Expected a text marker at code-point offset two')
 
-    const exact = await locations.positionFromCfi(marker.cfi)
+    const cold = locations.resolvePosition(marker.cfi)
+    expect(cold).toBeInstanceOf(Promise)
+    const exact = await cold
+    expect(locations.resolvePosition(marker.cfi)).toEqual(exact)
     expect(exact).toMatchObject({
       kind: 'text',
       spineIndex: 0,
@@ -339,10 +378,16 @@ describe('CanonicalLocations', () => {
   it.each([0, 1])('isolates cancellation of caller %i', async (index) => {
     const section = makeSection(0, 'chapter.xhtml')
     let release!: (doc: Document) => void
-    const request = vi.fn(() => new Promise<Document>((resolve) => {
-      release = resolve
-    }))
-    const locations = new CanonicalLocations(spineWith(section), request as unknown as RequestFunction)
+    const request = vi.fn(
+      () =>
+        new Promise<Document>((resolve) => {
+          release = resolve
+        }),
+    )
+    const locations = new CanonicalLocations(
+      spineWith(section),
+      request as unknown as RequestFunction,
+    )
     const controllers = [new AbortController(), new AbortController()]
     const reads = controllers.map(({ signal }) =>
       locations.positionFromCfi('epubcfi(/6/2!/2/2/1:1)', { signal }),
@@ -350,14 +395,19 @@ describe('CanonicalLocations', () => {
     controllers[index]!.abort()
     await expect(reads[index]).rejects.toMatchObject({ name: 'AbortError' })
     release(documentFor('<p>text</p>'))
-    await expect(reads[1 - index]).resolves.toMatchObject({ codePointOffset: 1 })
+    await expect(reads[1 - index]).resolves.toMatchObject({
+      codePointOffset: 1,
+    })
     expect(request).toHaveBeenCalledTimes(1)
   })
 
   it('does not repopulate a cleared cache with a late response', async () => {
     const section = makeSection(0, 'chapter.xhtml')
     const request = vi.fn(async () => documentFor('<p>text</p>'))
-    const locations = new CanonicalLocations(spineWith(section), request as unknown as RequestFunction)
+    const locations = new CanonicalLocations(
+      spineWith(section),
+      request as unknown as RequestFunction,
+    )
     const cfi = 'epubcfi(/6/2!/2/2/1:1)'
     const first = locations.positionFromCfi(cfi)
     locations.clearPositionCache()

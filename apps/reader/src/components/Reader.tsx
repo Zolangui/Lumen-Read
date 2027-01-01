@@ -61,6 +61,7 @@ import { Annotations } from './Annotation'
 import { NewReaderLayout } from './NewReaderLayout'
 import { SearchHighlightLayer } from './SearchHighlightLayer'
 import { TextSelectionMenu } from './TextSelectionMenu'
+import { TocReturnButton } from './TocReturnButton'
 import { DropZone, SplitView, useDndContext, useSplitViewItem } from './base'
 import * as pages from './pages'
 
@@ -253,9 +254,7 @@ function BookPane({ tab, onMouseDown, active }: BookPaneProps) {
   const layoutAtlasTypography = useMemo(
     () => ({
       contentWidthPercent: typography.contentWidthPercent,
-      lineLength: typography.lineLength,
       verticalInset: typography.verticalInset,
-      columnGap: typography.columnGap,
       fontFamily: typography.fontFamily,
       fontSize: typography.fontSize,
       fontWeight: typography.fontWeight,
@@ -265,9 +264,7 @@ function BookPane({ tab, onMouseDown, active }: BookPaneProps) {
     }),
     [
       typography.contentWidthPercent,
-      typography.lineLength,
       typography.verticalInset,
-      typography.columnGap,
       typography.fontFamily,
       typography.fontSize,
       typography.fontWeight,
@@ -321,6 +318,7 @@ function BookPane({ tab, onMouseDown, active }: BookPaneProps) {
     book,
     canonicalIndexState,
     layoutAtlasNavigationEpoch,
+    tocReturn,
   } = useSnapshot(tab)
   const frame = readingFrame(
     paneWidth,
@@ -367,7 +365,14 @@ function BookPane({ tab, onMouseDown, active }: BookPaneProps) {
       // Capture the old text anchor before spread and CSS change the page breaks.
       rendition.reanchorAfterTypographyChange(tab.readingLocationCfi)
     }
-  }, [active, rendered, restoringPosition, rendition, tab, layoutAtlasTypography])
+  }, [
+    active,
+    rendered,
+    restoringPosition,
+    rendition,
+    tab,
+    layoutAtlasTypography,
+  ])
 
   // Publication revision for per-book pill dismissal state. Resolved lazily:
   // the file record may not exist yet when the tab mounts, so retry once the
@@ -968,7 +973,7 @@ function BookPane({ tab, onMouseDown, active }: BookPaneProps) {
                 atlasViewportRef.current = { width, height }
                 setLayoutAtlasViewport({ width, height })
               }
-              rendition.resize(width, height)
+              rendition.resize(width, height, tab.resizeTarget)
             }
           } catch (error) {
             console.error('Error resizing rendition:', error)
@@ -1131,11 +1136,8 @@ function BookPane({ tab, onMouseDown, active }: BookPaneProps) {
      */
     const engine = tab.rendition
     if (!engine || !rendition) return
-    // The manager is initialized asynchronously. Its gap must agree with
-    // the page-count atlas, which reads this setting before measurement.
-    if (engine.manager) engine.manager.settings.gap = frame.gap
     engine.spread(typography.spread ?? RenditionSpread.Auto, frame.minSpread)
-  }, [typography.spread, frame.gap, frame.minSpread, rendition, rendered, tab])
+  }, [typography.spread, frame.minSpread, rendition, rendered, tab])
 
   useEffect(() => applyCustomStyle(), [applyCustomStyle])
 
@@ -1152,7 +1154,7 @@ function BookPane({ tab, onMouseDown, active }: BookPaneProps) {
       rendered
     ) {
       try {
-        rendition.resize(el.clientWidth, el.clientHeight)
+        rendition.resize(el.clientWidth, el.clientHeight, tab.resizeTarget)
       } catch (error) {
         console.error('Error resizing rendition after render:', error)
       }
@@ -1375,7 +1377,11 @@ function BookPane({ tab, onMouseDown, active }: BookPaneProps) {
               ` · debt ${presentationLegibilityDebt}`}
           </div>
         )}
-        {Boolean(dark) &&
+        {active && tocReturn && (
+          <TocReturnButton key={tocReturn.intent} tab={tab} />
+        )}
+        {!tocReturn &&
+          Boolean(dark) &&
           !isAdaptiveEnabled &&
           unrepairedDarkCount > 0 &&
           pillRevision !== undefined &&
@@ -1611,7 +1617,9 @@ const ReaderPaneHeader: React.FC<ReaderPaneHeaderProps> = ({
           aria-pressed={zen}
           className="rounded p-2 text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800"
         >
-          <span className="material-symbols-outlined">{zen ? 'fullscreen_exit' : 'fullscreen'}</span>
+          <span className="material-symbols-outlined">
+            {zen ? 'fullscreen_exit' : 'fullscreen'}
+          </span>
         </button>
         <button
           onClick={onPrev}

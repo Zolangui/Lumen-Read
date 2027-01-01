@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeAll } from 'vitest'
+
 import Contents from '../src/contents'
 import { isPresentationRuntimeNode } from '../src/presentation-marker'
 import { DOM_EVENTS } from '../src/utils/constants'
@@ -499,6 +500,39 @@ describe('Contents', () => {
   })
 
   describe('resizeCheck()', () => {
+    it('batches resize notifications and cancels outstanding checks on close', () => {
+      let notify!: () => void
+      const frame = vi.fn((_callback: FrameRequestCallback) => 23)
+      const cancel = vi.fn()
+      vi.stubGlobal('requestAnimationFrame', frame)
+      vi.stubGlobal('cancelAnimationFrame', cancel)
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(callback: () => void) {
+            notify = callback
+          }
+          observe() {}
+          disconnect() {}
+        },
+      )
+      try {
+        const { contents } = createContents()
+        const measure = vi.spyOn(contents, 'resizeCheck')
+        notify()
+        notify()
+        expect(frame).toHaveBeenCalledTimes(1)
+        const callback = frame.mock.calls[0]![0]
+        callback(0)
+        expect(measure).toHaveBeenCalledTimes(1)
+        notify()
+        contents.destroy()
+        expect(cancel).toHaveBeenCalledWith(23)
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    })
+
     it('should emit resize event when size changes', () => {
       const { contents } = createContents()
       contents._size = { width: 100, height: 200 }

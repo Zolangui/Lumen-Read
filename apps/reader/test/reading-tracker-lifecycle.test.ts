@@ -66,8 +66,11 @@ let result: ReadingTrackerValue
 let visibility: DocumentVisibilityState
 let focused: boolean
 
+let display: 'seconds' | 'minutes' | 'hidden'
+const rendered = vi.fn()
 function Probe() {
-  result = useReadingTracker()
+  rendered()
+  result = useReadingTracker(display)
   return null
 }
 
@@ -98,6 +101,7 @@ function changeFocus(state: boolean) {
 
 describe('reading statistics lifecycle', () => {
   beforeEach(() => {
+    display = 'seconds'
     vi.useFakeTimers()
     vi.setSystemTime(new Date(2026, 10, 19, 12))
     tab.book.canonicalProgress = undefined
@@ -118,6 +122,36 @@ describe('reading statistics lifecycle', () => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
     vi.useRealTimers()
+  })
+
+  it('stops ticking while hidden and restores the exact duration without splitting the session', () => {
+    display = 'hidden'
+    renderReader()
+    advance(2)
+    expect(result.currentStreak).toBe(1)
+    rendered.mockClear()
+    advance(75)
+    expect(rendered).not.toHaveBeenCalled()
+    display = 'seconds'
+    renderReader()
+    expect(result.todaySeconds).toBe(77)
+    expect(result.stats.sessions).toHaveLength(0)
+    changeFocus(false)
+    expect(result.stats.sessions).toMatchObject([{ duration: 77 / 60 }])
+  })
+
+  it('refreshes at minute boundaries including previously recorded seconds', () => {
+    display = 'minutes'
+    renderReader()
+    advance(17)
+    changeFocus(false)
+    changeFocus(true)
+    advance(2)
+    rendered.mockClear()
+    advance(40)
+    expect(rendered).not.toHaveBeenCalled()
+    advance(1)
+    expect(result.todayTime).toBe(1)
   })
 
   it('counts six minutes on one page without interaction', () => {
@@ -176,6 +210,20 @@ describe('reading statistics lifecycle', () => {
     expect(result.stats.sessions[0]).toHaveProperty('duration', 65 / 60)
   })
 
+  it('rolls over at local midnight even with the clock hidden', () => {
+    vi.setSystemTime(new Date(2026, 10, 19, 23, 59, 50))
+    display = 'hidden'
+    renderReader()
+    advance(20)
+    expect(result.today).toBe('2026-11-20')
+    expect(result.stats.sessions).toMatchObject([
+      { date: '2026-11-19', duration: 10 / 60 },
+    ])
+    display = 'seconds'
+    renderReader()
+    expect(result.todaySeconds).toBe(10)
+  })
+
   it('splits a session on a hide event just after local midnight', () => {
     vi.setSystemTime(new Date(2026, 10, 19, 23, 59, 50))
     renderReader()
@@ -223,8 +271,7 @@ describe('reading statistics lifecycle', () => {
     expect(result.todaySeconds).toBe(5)
     expect(result.currentStreak).toBe(1)
 
-    vi.setSystemTime(new Date(2026, 10, 21, 12))
-    advance(5)
+    advance(48 * 60 * 60)
     expect(result.today).toBe('2026-11-21')
     expect(result.currentStreak).toBe(0)
     expect(result.stats.sessions).toHaveLength(1)

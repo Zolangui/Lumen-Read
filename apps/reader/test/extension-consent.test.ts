@@ -20,9 +20,16 @@ import {
   authorizeDropboxWithPkce,
   DropboxConsentDeniedError,
   ensureDropboxAccessToken,
+  hasDropboxDataPermission,
+  isDropboxAvailable,
 } from '../src/sync'
 
-function firefox() {
+const dropboxHosts = [
+  'https://api.dropboxapi.com/*',
+  'https://content.dropboxapi.com/*',
+]
+
+function firefox(optional = DROPBOX_DATA_PERMISSIONS) {
   const permissions = {
     contains: vi.fn().mockResolvedValue(true),
     request: vi.fn().mockResolvedValue(true),
@@ -35,7 +42,7 @@ function firefox() {
           gecko: {
             data_collection_permissions: {
               required: ['none'],
-              optional: DROPBOX_DATA_PERMISSIONS,
+              optional,
             },
           },
         },
@@ -203,15 +210,42 @@ describe('optional extension transmission permissions', () => {
     expect(invoke).toHaveBeenCalledTimes(1)
   })
 
+  it('never asks for Dropbox permissions in the default Firefox package', async () => {
+    const permissions = firefox([
+      'authenticationInfo',
+      ...AI_CONTENT_DATA_PERMISSIONS,
+    ])
+    expect(isDropboxAvailable()).toBe(false)
+    await expect(hasDropboxDataPermission()).resolves.toBe(false)
+    await expect(authorizeDropboxWithPkce()).rejects.toBeInstanceOf(
+      DropboxConsentDeniedError,
+    )
+    await expect(ensureDropboxAccessToken()).rejects.toThrow(
+      'Dropbox transmission permission required',
+    )
+    expect(permissions.request).not.toHaveBeenCalled()
+    expect(permissions.contains).not.toHaveBeenCalled()
+    await requestProviderHostPermission('openai')
+    expect(permissions.request).toHaveBeenCalledWith({
+      origins: ['https://api.openai.com/*'],
+      data_collection: ['authenticationInfo'],
+    })
+  })
+
   it('blocks Dropbox before token refresh or OAuth when data consent is denied', async () => {
     const permissions = firefox()
     permissions.contains.mockResolvedValue(false)
     await expect(ensureDropboxAccessToken()).rejects.toThrow(
       'Dropbox transmission permission required',
     )
+    expect(permissions.contains).toHaveBeenCalledWith({
+      origins: dropboxHosts,
+      data_collection: DROPBOX_DATA_PERMISSIONS,
+    })
     permissions.request.mockResolvedValue(false)
     const pending = authorizeDropboxWithPkce()
     expect(permissions.request).toHaveBeenCalledWith({
+      origins: dropboxHosts,
       data_collection: DROPBOX_DATA_PERMISSIONS,
     })
     await expect(pending).rejects.toBeInstanceOf(DropboxConsentDeniedError)
@@ -247,6 +281,7 @@ describe('optional extension transmission permissions', () => {
     vi.stubGlobal('window', { fetch })
     await expect(authorizeDropboxWithPkce()).resolves.toBeUndefined()
     expect(permissions.request).toHaveBeenCalledWith({
+      origins: dropboxHosts,
       data_collection: DROPBOX_DATA_PERMISSIONS,
     })
     expect(fetch).toHaveBeenCalledWith(

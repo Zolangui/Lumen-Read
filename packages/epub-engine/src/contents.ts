@@ -60,6 +60,7 @@ class Contents implements IEventEmitter<ContentsEvents> {
   onResize: ((size: { width: number; height: number }) => void) | undefined
   _expanding!: boolean
   _resizeCheck: (() => void) | undefined
+  private pendingResizeCheck?: number
   _triggerEvent: ((e: Event) => void) | undefined
   _onSelectionChange: ((e: Event) => void) | undefined
   _mediaQueryHandlers: {
@@ -477,6 +478,10 @@ class Contents implements IEventEmitter<ContentsEvents> {
    * @private
    */
   removeListeners(): void {
+    if (this.pendingResizeCheck !== undefined) {
+      cancelAnimationFrame(this.pendingResizeCheck)
+      this.pendingResizeCheck = undefined
+    }
     this.removeEventListeners()
 
     this.removeSelectionListeners()
@@ -579,7 +584,7 @@ class Contents implements IEventEmitter<ContentsEvents> {
   resizeObservers(): void {
     // create an observer instance
     this.observer = new ResizeObserver((_e) => {
-      requestAnimationFrame(this.resizeCheck.bind(this))
+      this.scheduleResizeCheck()
     })
 
     // pass in the target node
@@ -608,6 +613,16 @@ class Contents implements IEventEmitter<ContentsEvents> {
     this.observer.observe(this.document, config)
   }
 
+  // Font readiness and ResizeObserver often fire together at chapter open.
+  // Reading both text extents forces column layout, so measure once per frame.
+  private scheduleResizeCheck(): void {
+    if (!this.active || this.pendingResizeCheck !== undefined) return
+    this.pendingResizeCheck = requestAnimationFrame(() => {
+      this.pendingResizeCheck = undefined
+      if (this.active) this.resizeCheck()
+    })
+  }
+
   /**
    * Test if images are loaded or add listener for when they load
    * @private
@@ -634,7 +649,7 @@ class Contents implements IEventEmitter<ContentsEvents> {
     }
 
     this.document.fonts.ready.then(() => {
-      this.resizeCheck()
+      this.scheduleResizeCheck()
     })
   }
 
@@ -738,7 +753,15 @@ class Contents implements IEventEmitter<ContentsEvents> {
       const hashIdx = target.indexOf('#')
       if (hashIdx !== -1) {
         const id = target.slice(hashIdx + 1)
-        const el = this.document.getElementById(id)
+        let decoded = id
+        try {
+          decoded = decodeURIComponent(id)
+        } catch {
+          // Some publications use literal percent signs in element ids.
+        }
+        const el =
+          this.document.getElementById(decoded) ??
+          this.document.getElementById(id)
         if (el) {
           if (isWebkit) {
             // Webkit reports incorrect bounding rects in Columns
@@ -793,12 +816,11 @@ class Contents implements IEventEmitter<ContentsEvents> {
     stylesheet.setAttribute('data-lumen-reader-style', 'true')
 
     let settled = false
-    let timeout: ReturnType<typeof setTimeout> | undefined
     let resolvePromise: (value: boolean) => void = () => undefined
     const finish = (loaded: boolean, remove = false): void => {
       if (settled) return
       settled = true
-      if (timeout !== undefined) clearTimeout(timeout)
+      clearTimeout(timeout)
       stylesheet.onload = null
       stylesheet.onerror = null
       if (remove) stylesheet.remove()
@@ -819,7 +841,10 @@ class Contents implements IEventEmitter<ContentsEvents> {
       setTimeout(() => finish(true), 0)
     }
     stylesheet.onerror = (): void => finish(false, true)
-    timeout = setTimeout(() => finish(false, true), STYLESHEET_LOAD_TIMEOUT_MS)
+    const timeout = setTimeout(
+      () => finish(false, true),
+      STYLESHEET_LOAD_TIMEOUT_MS,
+    )
     this.document.head.appendChild(stylesheet)
     return promise
   }

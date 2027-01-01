@@ -8,20 +8,12 @@ import { TypographyConfiguration, useSettings } from '@flow/reader/state'
 
 import { PaneViewProps } from '../base'
 
+import { FontFamilyPicker } from './FontFamilyPicker'
+
 enum TypographyScope {
   Book,
   Global,
 }
-
-const FONT_PRESETS = [
-  { value: '', label: 'default' },
-  { value: 'serif', label: 'serif' },
-  { value: 'sans-serif', label: 'sans-serif' },
-  { value: 'system-ui', label: 'system-ui' },
-  { value: 'monospace', label: 'monospace' },
-] as const
-
-const CUSTOM_FONT_VALUE = '__custom_font__'
 
 export const TypographyView: React.FC<PaneViewProps> = () => {
   const { focusedBookTab } = useReaderSnapshot()
@@ -29,11 +21,6 @@ export const TypographyView: React.FC<PaneViewProps> = () => {
   const [scope, setScope] = useState(TypographyScope.Book)
   const t = useTranslation('typography')
   const [, setAction] = useAction()
-
-  const [localFonts, setLocalFonts] = useState<string[]>([])
-  const [fontListStatus, setFontListStatus] = useState<
-    'idle' | 'loading' | 'ready' | 'unsupported' | 'failed'
-  >('idle')
 
   const {
     fontFamily,
@@ -43,8 +30,6 @@ export const TypographyView: React.FC<PaneViewProps> = () => {
     zoom,
     spread,
     contentWidthPercent,
-    lineLength,
-    columnGap,
     verticalInset,
   } =
     scope === TypographyScope.Book
@@ -83,37 +68,6 @@ export const TypographyView: React.FC<PaneViewProps> = () => {
     },
     [scope, setSettings],
   )
-
-  const queryLocalFonts = useCallback(async () => {
-    if (fontListStatus === 'loading' || fontListStatus === 'ready') return
-
-    const fontWindow = window as Window & {
-      queryLocalFonts?: () => Promise<Array<{ family: string }>>
-    }
-    if (!fontWindow.queryLocalFonts) {
-      setFontListStatus('unsupported')
-      return
-    }
-
-    try {
-      setFontListStatus('loading')
-      const fonts = await fontWindow.queryLocalFonts()
-      const uniqueFonts = Array.from(
-        new Set(fonts.map((font) => font.family).filter(Boolean)),
-      ).sort((a, b) => a.localeCompare(b))
-      setLocalFonts(uniqueFonts)
-      setFontListStatus('ready')
-    } catch (error) {
-      console.error('Error querying local fonts:', error)
-      setFontListStatus('failed')
-    }
-  }, [fontListStatus])
-
-  const selectedFont =
-    FONT_PRESETS.some((font) => font.value === fontFamily) ||
-    localFonts.includes(fontFamily ?? '')
-      ? fontFamily || ''
-      : CUSTOM_FONT_VALUE
 
   return (
     <div className="h-full w-full overflow-hidden bg-white dark:bg-gray-900">
@@ -199,97 +153,10 @@ export const TypographyView: React.FC<PaneViewProps> = () => {
             </div>
           </div>
 
-          {/* Font Family */}
-          <div>
-            <label
-              className="mb-1 block text-xs font-medium text-gray-500 dark:text-gray-400"
-              htmlFor="font-family-select"
-            >
-              {t('font_family')}
-            </label>
-            <p className="mb-2 text-xs text-gray-500 dark:text-gray-400">
-              {t('font_family_hint')}
-            </p>
-            <select
-              className="focus:ring-primary focus:border-primary w-full rounded-md border border-gray-300 bg-gray-100 py-2 px-3 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
-              id="font-family-select"
-              value={selectedFont}
-              onChange={(event) => {
-                if (event.target.value !== CUSTOM_FONT_VALUE) {
-                  setTypography('fontFamily', event.target.value || undefined)
-                }
-              }}
-            >
-              {FONT_PRESETS.map((font) => (
-                <option key={font.value || 'default'} value={font.value}>
-                  {font.label === 'default' ? t('default') : font.label}
-                </option>
-              ))}
-              {localFonts.map((font) => (
-                <option key={font} value={font}>
-                  {font}
-                </option>
-              ))}
-              <option value={CUSTOM_FONT_VALUE}>
-                {t('font_family_custom')}
-              </option>
-            </select>
-            <div className="mt-2 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void queryLocalFonts()}
-                disabled={
-                  fontListStatus === 'loading' ||
-                  fontListStatus === 'ready' ||
-                  fontListStatus === 'unsupported'
-                }
-                className="text-primary rounded-md border border-gray-300 px-2.5 py-1.5 text-xs font-medium transition-colors hover:bg-gray-100 disabled:cursor-default disabled:opacity-60 dark:border-gray-600 dark:hover:bg-gray-800"
-              >
-                {fontListStatus === 'loading'
-                  ? t('font_family_loading')
-                  : t('font_family_load_local')}
-              </button>
-              {fontListStatus === 'ready' && (
-                <span className="text-xs text-gray-500 dark:text-gray-400">
-                  {t('font_family_ready')}
-                </span>
-              )}
-            </div>
-            {(fontListStatus === 'unsupported' ||
-              fontListStatus === 'failed') && (
-              <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">
-                {t(
-                  fontListStatus === 'unsupported'
-                    ? 'font_family_unsupported'
-                    : 'font_family_failed',
-                )}
-              </p>
-            )}
-            <label
-              className="mb-1 mt-3 block text-xs font-medium text-gray-500 dark:text-gray-400"
-              htmlFor="font-family-custom"
-            >
-              {t('font_family_custom')}
-            </label>
-            <input
-              type="text"
-              list="local-fonts"
-              className="focus:ring-primary focus:border-primary w-full rounded-md border border-gray-300 bg-gray-100 py-2 px-3 text-sm text-gray-800 focus:placeholder-transparent dark:border-gray-600 dark:bg-gray-800 dark:text-white"
-              id="font-family-custom"
-              value={fontFamily || ''}
-              placeholder={t('font_family_custom_placeholder')}
-              onChange={(event) =>
-                setTypography('fontFamily', event.target.value || undefined)
-              }
-            />
-            {localFonts.length > 0 && (
-              <datalist id="local-fonts">
-                {localFonts.map((font) => (
-                  <option key={font} value={font} />
-                ))}
-              </datalist>
-            )}
-          </div>
+          <FontFamilyPicker
+            value={fontFamily}
+            onChange={(family) => setTypography('fontFamily', family)}
+          />
 
           {/* Font Size */}
           <NumberField
@@ -328,24 +195,10 @@ export const TypographyView: React.FC<PaneViewProps> = () => {
             placeholder={t('default')}
           />
 
-          {/* Content Width */}
-          <NumberField
-            name={t('content_width')}
-            min={50}
-            max={100}
-            step={5}
-            value={contentWidthPercent ?? 100}
-            onChange={(v) => {
-              setTypography('contentWidthPercent', v || undefined)
-            }}
-            placeholder={t('default')}
-          />
-
           {(
             [
-              ['lineLength', t('line_length'), 45, 95, 70, ''],
+              ['contentWidthPercent', t('content_width'), 50, 100, 100, '%'],
               ['verticalInset', t('vertical_inset'), 0, 64, 0, 'px'],
-              ['columnGap', t('column_gap'), 0, 96, 40, 'px'],
             ] as const
           ).map(([field, label, min, max, initial, unit]) => (
             <FrameControl
@@ -355,7 +208,7 @@ export const TypographyView: React.FC<PaneViewProps> = () => {
               max={max}
               initial={initial}
               unit={unit}
-              value={{ lineLength, verticalInset, columnGap }[field]}
+              value={{ contentWidthPercent, verticalInset }[field]}
               resetLabel={
                 scope === TypographyScope.Book
                   ? t('reset_to_global')
@@ -432,7 +285,7 @@ function FrameControl({
   const [draft, setDraft] = useState<string>()
   const current =
     value != null && value >= min ? Math.min(max, value) : undefined
-  const name = unit ? label + ' (' + unit + ')' : label
+  const name = unit === 'px' ? label + ' (' + unit + ')' : label
   return (
     <div role="group" aria-label={label} className="space-y-1">
       <div className="flex items-center justify-between gap-2 text-xs font-medium text-gray-500 dark:text-gray-400">

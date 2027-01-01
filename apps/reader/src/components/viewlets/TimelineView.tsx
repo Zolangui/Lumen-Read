@@ -15,6 +15,7 @@ import {
 import { useReaderSnapshot } from '@flow/reader/models'
 
 import { isSupportedCanonicalProgressRecord } from '../../db'
+import { useSettings } from '../../state'
 import { generateHeatmapGrid } from '../../utils/heatmap'
 import { PaneViewProps } from '../base'
 
@@ -31,7 +32,14 @@ function formatActivityDuration(minutes: number): string {
 
 export const TimelineView: React.FC<PaneViewProps> = () => {
   const [, setAction] = useAction()
-  const { stats, today, todaySeconds, currentStreak } = useReadingTrackerContext()
+  const { stats, today, todaySeconds, currentStreak } =
+    useReadingTrackerContext()
+  const [{ todayTimeDisplay = 'minutes' }, setSettings] = useSettings()
+  const showTime = todayTimeDisplay !== 'hidden'
+  const todayMinutes =
+    todayTimeDisplay === 'seconds'
+      ? todaySeconds / 60
+      : Math.floor(todaySeconds / 60)
   const { focusedBookTab } = useReaderSnapshot()
   const t = useTranslation()
 
@@ -182,10 +190,10 @@ export const TimelineView: React.FC<PaneViewProps> = () => {
       }
     })
 
-    data[today] = todaySeconds / 60
+    data[today] = todayMinutes
 
     return data
-  }, [stats.sessions, today, todaySeconds])
+  }, [stats.sessions, today, todayMinutes])
 
   // Calculate grid and labels using verified utility
   const {
@@ -232,20 +240,22 @@ export const TimelineView: React.FC<PaneViewProps> = () => {
         {/* Content */}
         <div className="flex flex-1 flex-col gap-6 overflow-y-auto p-4">
           {/* Stat Cards */}
-          <div className="grid grid-cols-2 gap-4">
-            <div className="flex flex-col gap-1 rounded-lg bg-white p-3 shadow-sm dark:bg-gray-800">
-              <div className="text-primary flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-base">
-                  schedule
-                </span>
-                <p className="text-xs font-medium text-gray-500 dark:text-gray-400">
-                  {t('timeline.today_time')}
+          <div className={showTime ? 'grid grid-cols-2 gap-4' : 'grid'}>
+            {showTime && (
+              <div className="flex flex-col gap-1 rounded-lg bg-white p-3 shadow-sm dark:bg-gray-800">
+                <div className="text-primary flex items-center gap-1.5">
+                  <span className="material-symbols-outlined text-base">
+                    schedule
+                  </span>
+                  <p className="text-xs font-medium text-gray-500 dark:text-gray-400">
+                    {t('timeline.today_time')}
+                  </p>
+                </div>
+                <p className="text-xl font-bold tabular-nums text-gray-900 dark:text-white">
+                  {formatActivityDuration(todayMinutes)}
                 </p>
               </div>
-              <p className="text-xl font-bold text-gray-900 dark:text-white">
-                {formatActivityDuration(todaySeconds / 60)}
-              </p>
-            </div>
+            )}
             <div className="flex flex-col gap-1 rounded-lg bg-white p-3 shadow-sm dark:bg-gray-800">
               <div className="text-primary flex items-center gap-1.5">
                 <span className="material-symbols-outlined text-base">
@@ -381,14 +391,39 @@ export const TimelineView: React.FC<PaneViewProps> = () => {
                       cell.intensity,
                     )}`}
                     style={{ gridColumn: cell.col + 1, gridRow: cell.row }}
-                    title={`${cell.date}: ${formatActivityDuration(
-                      heatmapData[cell.date] || 0,
-                    )}`}
+                    title={
+                      cell.date === today && !showTime
+                        ? cell.date
+                        : `${cell.date}: ${formatActivityDuration(
+                            heatmapData[cell.date] || 0,
+                          )}`
+                    }
                   ></div>
                 ))}
               </div>
             </div>
           </div>
+          <label className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 pt-3 text-xs text-gray-600 dark:border-gray-700 dark:text-gray-300">
+            {t('timeline.today_time')}
+            <select
+              className="max-w-full rounded-md border-gray-300 bg-transparent py-1 text-xs dark:border-gray-600 dark:bg-gray-900"
+              value={todayTimeDisplay}
+              onChange={(event) => {
+                const mode = event.currentTarget.value
+                if (
+                  mode === 'minutes' ||
+                  mode === 'seconds' ||
+                  mode === 'hidden'
+                ) {
+                  setSettings((prev) => ({ ...prev, todayTimeDisplay: mode }))
+                }
+              }}
+            >
+              <option value="minutes">{t('timeline.time_minutes')}</option>
+              <option value="seconds">{t('timeline.time_seconds')}</option>
+              <option value="hidden">{t('timeline.time_hidden')}</option>
+            </select>
+          </label>
         </div>
       </div>
     </div>

@@ -29,17 +29,19 @@ export default {
   'typography.page_view.double_page': 'Doppelseite',
   'typography.font_family': 'Schriftart',
   'typography.font_family_hint':
-    'Wähle eine Standardschrift aus oder lade die auf diesem Gerät installierten Schriftarten.',
+    'Öffnen, um Schriften auf diesem Gerät zu prüfen.',
   'typography.font_family_load_local': 'Geräteschriften laden',
-  'typography.font_family_loading': 'Schriften werden geladen...',
-  'typography.font_family_ready': 'Geräteschriften geladen',
-  'typography.font_family_unsupported':
-    'Dieser Browser kann die Geräteschriften nicht auflisten. Du kannst den Namen einer Schriftart trotzdem eingeben.',
+  'typography.font_family_loading': 'Schriften werden geprüft…',
+  'typography.font_family_ready': 'Verfügbare Schriften · {count}',
+  'typography.font_family_partial':
+    'Die Liste kann unvollständig sein. Prüfe weitere Namen über die Suche.',
   'typography.font_family_failed':
-    'Die Geräteschriften konnten nicht geladen werden. Du kannst den Namen einer Schriftart trotzdem eingeben.',
-  'typography.font_family_custom': 'Benutzerdefinierte Schriftfamilie',
-  'typography.font_family_custom_placeholder':
-    'Namen einer installierten Schriftart eingeben',
+    'Schriften konnten nicht aufgelistet werden. Erneut versuchen oder Namen prüfen.',
+  'typography.font_family_search': 'Schrift nach Namen suchen',
+  'typography.font_family_test': 'Diesen Namen prüfen',
+  'typography.font_family_unavailable':
+    'Der Browser konnte diese Schrift nicht laden.',
+  'typography.font_family_refresh': 'Erneut prüfen',
   'typography.font_size': 'Schriftgröße',
   'typography.font_weight': 'Schriftstärke',
   'typography.line_height': 'Zeilenhöhe',
@@ -163,7 +165,9 @@ export default {
   'annotation.empty_annotations':
     'Text markieren, um Annotationen oder Notizen hinzuzufügen.',
   'toc.header': 'Inhaltsverzeichnis',
+  'toc.return': 'Zurück zur vorherigen Leseposition',
   'image.header': 'Bilder',
+  'image.version': 'Bildversion',
   'image.untitled_section': 'Unbenannter Abschnitt',
   'image.indexing': 'Bilder werden gesucht…',
   'image.empty': 'In diesem Buch wurden keine Bilder gefunden.',
@@ -174,6 +178,9 @@ export default {
   'search.collapse_results': 'Ergebnisse reduzieren',
   'timeline.header': 'Lesestatistik',
   'timeline.today_time': 'Heutige Zeit',
+  'timeline.time_minutes': 'Nur Minuten',
+  'timeline.time_seconds': 'Minuten und Sekunden',
+  'timeline.time_hidden': 'Ausgeblendet',
   'timeline.streak': 'Serie',
   'timeline.day': 'Tag',
   'timeline.days': 'Tage',

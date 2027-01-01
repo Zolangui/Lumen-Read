@@ -15,7 +15,7 @@ const tab = {
     tab.book.configuration = configuration
   }),
 }
-const globalSettings = { columnGap: 37 }
+const globalSettings = { verticalInset: 37 }
 const setSettings = vi.fn()
 vi.mock('../src/state', () => ({
   useSettings: () => [globalSettings, setSettings],
@@ -54,30 +54,86 @@ it('accepts arbitrary frame values and resets one book preference to its inherit
     change(select, 'always')
     expect(tab.book.configuration.typography.spread).toBe('always')
     const sliders = host.querySelectorAll<HTMLInputElement>('input[type=range]')
-    expect(sliders).toHaveLength(3)
+    expect(sliders).toHaveLength(2)
     change(sliders[0], '73')
     change(sliders[1], '23')
+    expect(tab.book.configuration.typography.verticalInset).toBe(23)
     const number = host.querySelector<HTMLInputElement>(
-      'input[type=number][aria-label="column_gap (px)"]',
+      'input[type=number][aria-label="vertical_inset (px)"]',
     )!
-    expect(number.value).toBe('37')
+    expect(number.value).toBe('23')
     change(number, '0')
     act(() => Simulate.blur(number))
-    expect(sliders[2].value).toBe('0')
+    expect(sliders[1].value).toBe('0')
     expect(tab.book.configuration.typography).toMatchObject({
-      lineLength: 73,
-      verticalInset: 23,
-      columnGap: 0,
+      contentWidthPercent: 73,
+      verticalInset: 0,
     })
     act(() =>
       host
-        .querySelector<HTMLButtonElement>('button[aria-label$="column_gap"]')!
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label$="vertical_inset"]',
+        )!
         .click(),
     )
     render()
     expect(number.value).toBe('37')
-    expect(tab.book.configuration.typography).not.toHaveProperty('columnGap')
-    expect(tab.book.configuration.typography.lineLength).toBe(73)
+    expect(tab.book.configuration.typography).not.toHaveProperty(
+      'verticalInset',
+    )
+    expect(tab.book.configuration.typography.contentWidthPercent).toBe(73)
+    expect(setSettings).not.toHaveBeenCalled()
+  } finally {
+    act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('offers only working local faces and changes the book only on selection', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('queryLocalFonts', undefined)
+  vi.stubGlobal(
+    'FontFace',
+    class {
+      status = 'unloaded'
+      constructor(_name: string, private source: string) {}
+      async load() {
+        if (!/local\("(Georgia|Rare Reader)"\)/.test(this.source))
+          throw new Error('missing')
+        this.status = 'loaded'
+        return this
+      }
+    },
+  )
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const option = (name: string) =>
+    host.querySelector<HTMLButtonElement>(
+      '#reader-font-options [title="' + name + '"]',
+    )
+  try {
+    act(() => root.render(createElement(TypographyView, {})))
+    tab.updateBook.mockClear()
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('#font-family-select')!.click(),
+    )
+    expect(option('Georgia')).toBeTruthy()
+    expect(option('Cambria')).toBeNull()
+    const input = host.querySelector<HTMLInputElement>('#font-family-custom')!
+    const testName = async (name: string) => {
+      act(() => {
+        input.value = name
+        Simulate.change(input)
+      })
+      await act(async () => Simulate.keyDown(input, { key: 'Enter' }))
+    }
+    await testName('Unknown')
+    expect(host.textContent).toContain('font_family_unavailable')
+    await testName('Rare Reader')
+    expect(tab.updateBook).not.toHaveBeenCalled()
+    act(() => option('Rare Reader')!.click())
+    expect(tab.book.configuration.typography.fontFamily).toBe('Rare Reader')
+    expect(host.querySelector('#reader-font-picker')).toBeNull()
     expect(setSettings).not.toHaveBeenCalled()
   } finally {
     act(() => root.unmount())

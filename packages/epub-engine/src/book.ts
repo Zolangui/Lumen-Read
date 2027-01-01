@@ -765,7 +765,33 @@ class Book implements IEventEmitter<BookEvents> {
     }
 
     return this.load(navPath, 'xml').then((xml) => {
-      this.navigation = new Navigation(xml as Document)
+      // TOC links are relative to the NAV/NCX, spine hrefs to the OPF.
+      const documentPath = this.resolve(navPath, false)
+      const base = new Path(documentPath)
+      const opf = this.path
+      const cover = !packaging.navPath && packaging.coverPage
+      this.navigation = new Navigation(xml as Document, (href, label) => {
+        if (!opf || /^(?:[a-z]+:|\/\/)/i.test(href)) return href
+        const hash = href.indexOf('#')
+        const file = hash < 0 ? href : href.slice(0, hash)
+        const fragment = hash < 0 ? '' : href.slice(hash)
+        const target =
+          opf.relative(file ? base.resolve(file) : documentPath) + fragment
+        // Some EPUB 2 conversions replace the XHTML cover without updating
+        // the NCX. Only recover an explicitly named cover with a valid guide.
+        if (cover && file && !fragment && !this.spine.get(target)) {
+          const name = label.trim().toLowerCase()
+          if (
+            name &&
+            (name === cover.title.toLowerCase() ||
+              /^(cover|capa|portada|couverture)$/.test(name)) &&
+            this.spine.get(cover.href)
+          ) {
+            return cover.href
+          }
+        }
+        return target
+      })
       this.pageList = new PageList(xml as Document)
       return this.navigation
     })

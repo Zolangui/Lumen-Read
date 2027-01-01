@@ -2,6 +2,7 @@ import { CSSProperties } from 'react'
 
 import { Contents } from '@flow/epubjs'
 
+import { readerFontStyle } from './lib/reader-fonts'
 import { Settings } from './state'
 import { keys } from './utils'
 
@@ -86,8 +87,9 @@ export function buildCustomStyleCss(
     }`
     : ''
 
+  const font = readerFontStyle(fontFamily)
   const explicitReaderTypography = mapToCss({
-    fontFamily,
+    fontFamily: font.fontFamily,
     fontWeight,
     lineHeight,
   })
@@ -100,6 +102,7 @@ export function buildCustomStyleCss(
   // Keep a non-empty stylesheet so clearing every preference replaces a
   // previously injected custom stylesheet instead of leaving it behind.
   return `/* Lumen reader typography */
+  ${font.rule}
   ${rootTypography}
   ${bodyTypography}`
 }

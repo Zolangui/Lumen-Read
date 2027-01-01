@@ -9,11 +9,18 @@ const XLINK_NAMESPACE = 'http://www.w3.org/1999/xlink'
 const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace'
 const IMAGE_ELEMENT_PATTERN = /<(?:[\w.-]+:)?(?:img|image)\b/iu
 
-export type SectionImageReference = {
-  schemaVersion: 1
-  spineIndex: number
+export type ImageSource = {
   source: string
   resourceHref?: string
+  assetIndex?: number
+  width?: number
+  density?: number
+}
+
+export type SectionImageReference = ImageSource & {
+  schemaVersion: 1
+  spineIndex: number
+  alternatives?: readonly ImageSource[]
   cfi: string
   alt?: string
   kind: 'html-image' | 'svg-image'
@@ -65,12 +72,11 @@ function comparablePublicationPath(value: string): string | undefined {
 function resolvedSectionReference(
   sectionPath: string,
   source: string,
-  element?: Element,
+  element: Element,
+  authoredDocumentBase?: string,
 ): string | undefined {
   try {
     let base = new URL(sectionPath, SYNTHETIC_ORIGIN)
-    const baseElement = element?.ownerDocument.querySelector('base[href]')
-    const authoredDocumentBase = baseElement?.getAttribute('href')?.trim()
     if (authoredDocumentBase) base = new URL(authoredDocumentBase, base)
 
     const ancestry: Element[] = []
@@ -95,9 +101,9 @@ function resolvedSectionReference(
   }
 }
 
-function srcsetSources(value: string | null): string[] {
+function srcsetSources(value: string | null): ImageSource[] {
   if (!value) return []
-  const sources: string[] = []
+  const sources: ImageSource[] = []
   let offset = 0
   while (offset < value.length) {
     while (offset < value.length && /[\s,]/u.test(value[offset]!)) offset += 1
@@ -112,24 +118,33 @@ function srcsetSources(value: string | null): string[] {
       offset += 1
     }
     const source = value.slice(start, offset)
-    if (source) sources.push(source)
     // Descriptors belong to this URL and end at the next candidate comma.
+    const descriptorStart = offset
     while (offset < value.length && value[offset] !== ',') offset += 1
+    const descriptor = value.slice(descriptorStart, offset).trim()
+    const size = Number.parseFloat(descriptor)
+    if (source) {
+      const candidate: ImageSource = { source }
+      if (size > 0 && Number.isFinite(size)) {
+        if (descriptor.endsWith('w')) candidate.width = size
+        if (descriptor.endsWith('x')) candidate.density = size
+      }
+      sources.push(candidate)
+    }
     if (value[offset] === ',') offset += 1
   }
   return sources
 }
 
 function rawImageSources(element: Element): {
-  sources: string[]
+  sources: ImageSource[]
   kind: SectionImageReference['kind']
 } {
   const localName = element.localName.toLowerCase()
   if (localName === 'img') {
-    const sources = [
-      element.getAttribute('src')?.trim(),
-      ...srcsetSources(element.getAttribute('srcset')),
-    ]
+    const source = element.getAttribute('src')?.trim()
+    const sources: ImageSource[] = source ? [{ source }] : []
+    sources.push(...srcsetSources(element.getAttribute('srcset')))
     const parent = element.parentElement
     if (parent?.localName.toLowerCase() === 'picture') {
       for (const sourceElement of Array.from(parent.children)) {
@@ -137,34 +152,43 @@ function rawImageSources(element: Element): {
         sources.push(...srcsetSources(sourceElement.getAttribute('srcset')))
       }
     }
-    return {
-      sources: [
-        ...new Set(
-          sources.filter((source): source is string => Boolean(source)),
-        ),
-      ],
-      kind: 'html-image',
-    }
+    return { sources, kind: 'html-image' }
   }
+  const source =
+    element.getAttribute('href')?.trim() ||
+    element.getAttributeNS(XLINK_NAMESPACE, 'href')?.trim()
   return {
-    sources: [
-      element.getAttribute('href')?.trim() ||
-        element.getAttributeNS(XLINK_NAMESPACE, 'href')?.trim() ||
-        '',
-    ].filter(Boolean),
+    sources: source ? [{ source }] : [],
     kind: 'svg-image',
   }
 }
 
 function imageElements(document: Document): Element[] {
-  return Array.from(document.getElementsByTagName('*')).filter((element) => {
+  const images: Element[] = []
+  const walker = document.createTreeWalker(document, NodeFilter.SHOW_ELEMENT)
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const element = node as Element
     const localName = element.localName.toLowerCase()
-    return localName === 'img' || localName === 'image'
-  })
+    if (localName === 'img' || localName === 'image') images.push(element)
+  }
+  return images
 }
 
 function directDataImage(source: string): boolean {
   return /^data:image\//iu.test(source)
+}
+
+function indexImageAssets(
+  assets: readonly PackagingManifestItem[],
+  resolve: (href: string) => string,
+) {
+  const paths = new Map<string, number>()
+  assets.forEach((asset, index) => {
+    if (!asset.type.toLowerCase().startsWith('image/')) return
+    const path = comparablePublicationPath(resolve(asset.href))
+    if (path && !paths.has(path)) paths.set(path, index)
+  })
+  return paths
 }
 
 export function extractSectionImageReferences(
@@ -172,15 +196,14 @@ export function extractSectionImageReferences(
   document: Document,
   assets: readonly PackagingManifestItem[],
   resolvePublicationPath: (href: string) => string,
+  imageAssets = indexImageAssets(assets, resolvePublicationPath),
 ): SectionImageReference[] {
   if (section.index === undefined || !section.href) return []
   const sectionPath = resolvePublicationPath(section.href)
-  const imageAssets = assets
-    .filter((asset) => asset.type.toLowerCase().startsWith('image/'))
-    .map((asset) => ({
-      asset,
-      path: comparablePublicationPath(resolvePublicationPath(asset.href)),
-    }))
+  const authoredBase = document
+    .querySelector('base[href]')
+    ?.getAttribute('href')
+    ?.trim()
   const references: SectionImageReference[] = []
 
   for (const element of imageElements(document)) {
@@ -195,30 +218,63 @@ export function extractSectionImageReferences(
       element.getAttribute('aria-label')?.trim() ||
       undefined
     const { sources, kind } = rawImageSources(element)
-    for (const source of sources) {
+    const candidates = new Map<string, ImageSource>()
+    for (const candidate of sources) {
+      const { source } = candidate
       if (source.startsWith('#')) continue
 
-      let resourceHref: string | undefined
-      if (!directDataImage(source)) {
-        const resolved = resolvedSectionReference(sectionPath, source, element)
-        resourceHref = imageAssets.find(({ path }) => path === resolved)?.asset
-          .href
-        if (!resourceHref) continue
+      if (directDataImage(source)) {
+        candidates.set(source, candidate)
+        continue
       }
-
-      references.push({
-        schemaVersion: 1,
-        spineIndex: section.index,
+      const path = resolvedSectionReference(
+        sectionPath,
         source,
-        ...(resourceHref ? { resourceHref } : {}),
-        cfi,
-        ...(alt ? { alt } : {}),
-        kind,
-      })
+        element,
+        authoredBase,
+      )
+      const assetIndex = path && imageAssets.get(path)
+      if (typeof assetIndex !== 'number') continue
+      const resourceHref = assets[assetIndex]!.href
+      candidates.set(resourceHref, { ...candidate, resourceHref, assetIndex })
     }
+    const [primary, ...alternatives] = candidates.values()
+    if (!primary) continue
+    references.push({
+      schemaVersion: 1,
+      spineIndex: section.index,
+      ...primary,
+      ...(alternatives.length ? { alternatives } : {}),
+      cfi,
+      ...(alt ? { alt } : {}),
+      kind,
+    })
   }
 
   return references
+}
+
+/** Prefer the smallest adequate packaged variant, leaving all choices available. */
+export function preferredImageSource(
+  sources: readonly ImageSource[],
+  width: number,
+  pixelRatio: number,
+): number {
+  let best = 0
+  let bestSize = 0
+  const target = width * pixelRatio
+  const hasWidths = sources.some((source) => source.width)
+  sources.forEach((source, index) => {
+    const size = hasWidths ? source.width : width * (source.density ?? 1)
+    if (!size) return
+    if (
+      bestSize < target ? size > bestSize : size >= target && size < bestSize
+    ) {
+      best = index
+      bestSize = size
+    }
+  })
+  return best
 }
 
 function usableReplacementUrl(value: string | undefined): value is string {
@@ -227,16 +283,20 @@ function usableReplacementUrl(value: string | undefined): value is string {
 
 /** Resolve one gallery image without waiting for every font/CSS asset. */
 export async function resolvePublicationImageDisplaySource(
-  reference: SectionImageReference,
+  reference: ImageSource | SectionImageReference,
   resources: PublicationImageResourceResolver,
   resolvePublicationPath: (href: string) => string,
 ): Promise<string | undefined> {
   if (directDataImage(reference.source)) return reference.source
   if (!reference.resourceHref) return undefined
 
-  const index = resources.assets.findIndex(
-    (asset) => asset.href === reference.resourceHref,
-  )
+  const index =
+    reference.assetIndex !== undefined &&
+    resources.assets[reference.assetIndex]?.href === reference.resourceHref
+      ? reference.assetIndex
+      : resources.assets.findIndex(
+          (asset) => asset.href === reference.resourceHref,
+        )
   if (index < 0) return undefined
   const replacement = resources.replacementUrls[index]
   if (usableReplacementUrl(replacement)) return replacement
@@ -260,6 +320,7 @@ export async function indexPublicationImages(
 ): Promise<Map<number, SectionImageReference[]>> {
   const result = new Map<number, SectionImageReference[]>()
   const total = options.sections.length
+  let imageAssets: Map<string, number> | undefined
   let completed = 0
 
   for (const section of options.sections) {
@@ -272,13 +333,21 @@ export async function indexPublicationImages(
       )
       throwIfAborted(options.signal)
       if (IMAGE_ELEMENT_PATTERN.test(markup)) {
-        const source = await section.loadSource(options.request, options.signal)
+        const source = section.parseSource(markup)
         throwIfAborted(options.signal)
         images = extractSectionImageReferences(
-          section,
+          {
+            index: section.index,
+            href: section.href,
+            cfiFromElement: section.createSourceElementLocator(),
+          },
           source,
           options.assets,
           options.resolvePublicationPath,
+          (imageAssets ??= indexImageAssets(
+            options.assets,
+            options.resolvePublicationPath,
+          )),
         )
       }
     } catch (error) {

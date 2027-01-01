@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   extractSectionImageReferences,
   indexPublicationImages,
+  preferredImageSource,
   resolvePublicationImageDisplaySource,
 } from '../src/lib/image-index'
 
@@ -85,28 +86,31 @@ describe('publication image index', () => {
     expect(images[1]).not.toHaveProperty('resourceHref')
   })
 
-  it('loads one source document at a time and publishes section progress', async () => {
+  it('requests each chapter once, reuses the asset index and publishes section progress', async () => {
     let activeLoads = 0
     let maximumActiveLoads = 0
     const sections = [0, 1].map((index) => ({
       index,
       href: `Text/chapter-${index}.xhtml`,
-      cfiFromElement: () => `epubcfi(/6/${index * 2 + 2}!/4/2)`,
-      loadSourceText: vi.fn(async () => '<img src="../Images/plate.jpg"/>'),
-      loadSource: vi.fn(async () => {
+      createSourceElementLocator: () => () =>
+        `epubcfi(/6/${index * 2 + 2}!/4/2)`,
+      loadSourceText: vi.fn(async () => {
         activeLoads += 1
         maximumActiveLoads = Math.max(maximumActiveLoads, activeLoads)
         await Promise.resolve()
         activeLoads -= 1
-        return sourceDocument()
+        return '<img src="../Images/plate.jpg"/>'
       }),
+      parseSource: vi.fn(sourceDocument),
+      loadSource: vi.fn(sourceDocument),
     }))
     const progress: number[] = []
+    const resolve = vi.fn(resolvePublicationPath)
 
     const result = await indexPublicationImages({
       sections: sections as any,
       assets,
-      resolvePublicationPath,
+      resolvePublicationPath: resolve,
       request: vi.fn() as any,
       onSection: (_section, _images, completed) => progress.push(completed),
     })
@@ -114,6 +118,30 @@ describe('publication image index', () => {
     expect(result.size).toBe(2)
     expect(progress).toEqual([1, 2])
     expect(maximumActiveLoads).toBe(1)
+    expect(
+      resolve.mock.calls.filter(([path]) => path.startsWith('Images/')),
+    ).toHaveLength(2)
+    for (const section of sections) {
+      expect(section.loadSourceText).toHaveBeenCalledTimes(1)
+      expect(section.loadSource).not.toHaveBeenCalled()
+      expect(section.parseSource).toHaveBeenCalledTimes(1)
+    }
+    const find = vi.spyOn(assets, 'findIndex')
+    try {
+      const url = await resolvePublicationImageDisplaySource(
+        result.get(0)![0]!,
+        {
+          assets,
+          replacementUrls: ['blob:vector', 'blob:plate'],
+          createUrl: vi.fn(),
+        },
+        resolvePublicationPath,
+      )
+      expect(url).toBe('blob:plate')
+      expect(find).not.toHaveBeenCalled()
+    } finally {
+      find.mockRestore()
+    }
   })
 
   it('does not parse a source DOM when the markup contains no image element', async () => {
@@ -139,7 +167,7 @@ describe('publication image index', () => {
     expect(loadSource).not.toHaveBeenCalled()
   })
 
-  it('indexes packaged responsive image candidates from img and picture', () => {
+  it('keeps alternate sources of a picture together at a single reading location', () => {
     const document = new DOMParser().parseFromString(
       `<html><body><picture>
         <source srcset="../Images/vector.svg 1x" />
@@ -160,10 +188,45 @@ describe('publication image index', () => {
       resolvePublicationPath,
     )
 
-    expect(images.map((image) => image.resourceHref).sort()).toEqual([
-      'Images/plate 01.jpg',
-      'Images/vector.svg',
+    expect(images).toHaveLength(1)
+    expect(images[0]?.resourceHref).toBe('Images/plate 01.jpg')
+    expect(images[0]?.alternatives).toMatchObject([
+      { resourceHref: 'Images/vector.svg' },
     ])
+  })
+
+  it('keeps repeated placements even when they share the exact same asset', () => {
+    const doc = new DOMParser().parseFromString(
+      '<img src="../Images/vector.svg" srcset="../Images/vector.svg 1x"><img src="../Images/vector.svg">',
+      'text/html',
+    )
+    const section = {
+      index: 1,
+      href: 'Text/a.xhtml',
+      cfiFromElement: (element: Element) =>
+        element.previousElementSibling ? 'second' : 'first',
+    }
+    const images = extractSectionImageReferences(
+      section,
+      doc,
+      assets,
+      resolvePublicationPath,
+    )
+    expect(images.map((image) => image.cfi)).toEqual(['first', 'second'])
+    expect(images[0]?.alternatives).toBeUndefined()
+  })
+
+  it('selects the smallest suitable preview without dropping the other files', () => {
+    const images = [
+      { source: 'large', width: 1200 },
+      { source: 'small', width: 480 },
+    ]
+    expect(preferredImageSource(images, 220, 2)).toBe(1)
+    expect(preferredImageSource(images, 320, 2)).toBe(0)
+    expect(preferredImageSource(images, 800, 2)).toBe(0)
+    const densities = [{ source: 'one' }, { source: 'two', density: 2 }]
+    expect(preferredImageSource(densities, 220, 1)).toBe(0)
+    expect(preferredImageSource(densities, 220, 2)).toBe(1)
   })
 
   it('resolves image references through authored XML Base ancestors', () => {
@@ -204,9 +267,9 @@ describe('publication image index', () => {
     const healthy = {
       index: 1,
       href: 'Text/healthy.xhtml',
-      cfiFromElement: () => 'epubcfi(/6/4!/4/2)',
+      createSourceElementLocator: () => () => 'epubcfi(/6/4!/4/2)',
       loadSourceText: vi.fn(async () => '<img src="../Images/vector.svg"/>'),
-      loadSource: vi.fn(async () => sourceDocument()),
+      parseSource: vi.fn(sourceDocument),
     }
 
     const result = await indexPublicationImages({

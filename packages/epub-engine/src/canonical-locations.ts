@@ -19,6 +19,7 @@ import type {
   ProgressMetricConfiguration,
 } from './lumen-location'
 import type Section from './section'
+import { SourceCfi } from './source-cfi'
 import type Spine from './spine'
 import type { RequestFunction } from './types'
 
@@ -80,28 +81,6 @@ async function yieldToBrowser(signal: AbortSignal | undefined): Promise<void> {
     if (signal?.aborted) abort()
   })
   throwIfAborted(signal)
-}
-
-function cfiForText(section: Section, node: Text, utf16Offset: number): string {
-  const document = node.ownerDocument
-  if (!document) throw new Error('Cannot create a CFI for a detached text node')
-
-  const range = document.createRange()
-  range.setStart(node, utf16Offset)
-  range.collapse(true)
-  return section.cfiFromRange(range)
-}
-
-function cfiForElement(
-  section: Section,
-  node: Element,
-  edge: 'before' | 'after',
-): string {
-  void edge
-  // EPUB CFI terminal offsets address text, not arbitrary element child
-  // boundaries. The element itself is therefore the durable anchor; the
-  // canonical position keeps the before/after edge separately.
-  return section.cfiFromElement(node)
 }
 
 export type CanonicalLocationGenerationProgress = {
@@ -314,11 +293,14 @@ function positionFromRange(
  */
 class CanonicalLocations {
   private positionCache: CachedCanonicalSection | undefined
-  private positionLoads = new Map<number, {
-    result: Promise<CachedCanonicalSection>
-    controller?: AbortController
-    readers: number
-  }>()
+  private positionLoads = new Map<
+    number,
+    {
+      result: Promise<CachedCanonicalSection>
+      controller?: AbortController
+      readers: number
+    }
+  >()
 
   constructor(
     private readonly spine: Spine,
@@ -350,12 +332,6 @@ class CanonicalLocations {
     section: Section,
     signal?: AbortSignal,
   ): Promise<CachedCanonicalSection> {
-    if (
-      section.index !== undefined &&
-      this.positionCache?.spineIndex === section.index
-    ) {
-      return this.positionCache
-    }
     if (section.index === undefined) {
       throw new Error('Canonical positions require an indexed spine section')
     }
@@ -364,7 +340,8 @@ class CanonicalLocations {
     let pending = this.positionLoads.get(spineIndex)
     if (!pending) {
       const controller = signal ? new AbortController() : undefined
-      const result = section.loadSource(this.request, controller?.signal)
+      const result = section
+        .loadSource(this.request, controller?.signal)
         .then((source) => {
           throwIfAborted(controller?.signal)
           const content = this.contentFromSource(section, source)
@@ -390,7 +367,8 @@ class CanonicalLocations {
     try {
       if (!signal) return await pending.result
       const cancelled = new Promise<never>((_, reject) => {
-        onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
+        onAbort = () =>
+          reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
         signal.addEventListener('abort', onAbort, { once: true })
         if (signal.aborted) onAbort()
       })
@@ -448,11 +426,11 @@ class CanonicalLocations {
       throwIfAborted(signal)
       const content = this.contentFromSource(section, source)
 
+      const cfi = new SourceCfi(undefined, section.cfiBase)
       builder.append({
         content,
-        cfiForText: (node, utf16Offset) =>
-          cfiForText(section, node, utf16Offset),
-        cfiForElement: (node, edge) => cfiForElement(section, node, edge),
+        cfiForText: (node, offset) => cfi.anchor(node, offset),
+        cfiForElement: (node) => cfi.anchor(node, null),
       })
       models.push(content.model)
       onSection?.({
@@ -479,6 +457,14 @@ class CanonicalLocations {
     cfi: string,
     options: CanonicalPositionResolutionOptions = {},
   ): Promise<CanonicalPosition | undefined> {
+    return this.resolvePosition(cfi, options)
+  }
+
+  /** A cached source can supply progress synchronously with a relocation. */
+  resolvePosition(
+    cfi: string,
+    options: CanonicalPositionResolutionOptions = {},
+  ): CanonicalPosition | undefined | Promise<CanonicalPosition | undefined> {
     const { signal, ignoreClass } = options
     throwIfAborted(signal)
 
@@ -492,11 +478,16 @@ class CanonicalLocations {
     const section = this.spine.get(parsedCfi.spinePos)
     if (!section) return undefined
 
-    const cached = await this.sourceForPosition(section, signal)
-    throwIfAborted(signal)
-    const range = parsedCfi.toRange(cached.source, ignoreClass)
-    if (!range) return undefined
-    return positionFromRange(cached.content, range, cfi)
+    const resolve = (cached: CachedCanonicalSection) => {
+      throwIfAborted(signal)
+      const range = parsedCfi.toRange(cached.source, ignoreClass)
+      if (!range) return undefined
+      return positionFromRange(cached.content, range, cfi)
+    }
+    if (this.positionCache && this.positionCache.spineIndex === section.index) {
+      return resolve(this.positionCache)
+    }
+    return this.sourceForPosition(section, signal).then(resolve)
   }
 }
 

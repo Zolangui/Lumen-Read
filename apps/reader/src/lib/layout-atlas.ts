@@ -18,9 +18,12 @@ import type {
   LayoutMeasurementProgress,
   PaginationLifecycleArtifacts,
   Rendition,
+  SectionLayoutMeasurement,
 } from '@flow/epubjs'
 
 import type { TypographyConfiguration } from '../state'
+
+import { localFontAvailability } from './reader-fonts'
 
 /**
  * This changes when Lumen's host-side typography pipeline changes. It is part
@@ -41,8 +44,15 @@ export interface LayoutAtlasMeasurementInput {
   typography?: TypographyConfiguration
   signal?: AbortSignal
   onProgress?: (progress: LayoutMeasurementProgress) => void
+  /** In-memory only. Never promote a partial measurement to a stored atlas. */
+  checkpoint?: LayoutAtlasCheckpoint
   /** Reuse the key checked against IndexedDB immediately before measuring. */
   preparedFingerprint?: PreparedLayoutAtlasFingerprint
+}
+
+export interface LayoutAtlasCheckpoint {
+  fingerprint?: LayoutFingerprint
+  sections: SectionLayoutMeasurement[]
 }
 
 /**
@@ -63,7 +73,7 @@ export interface PreparedLayoutAtlasFingerprint {
 
 type LayoutAtlasFingerprintInput = Omit<
   LayoutAtlasMeasurementInput,
-  'signal' | 'onProgress' | 'preparedFingerprint'
+  'signal' | 'onProgress' | 'preparedFingerprint' | 'checkpoint'
 >
 
 export interface MeasuredLayoutAtlas {
@@ -306,22 +316,14 @@ function getBrowserEngine(): { engine: string; version: string } {
   return { engine: 'unknown', version: 'unknown' }
 }
 
-function getResolvedFontFingerprint(
+async function getResolvedFontFingerprint(
   typography?: TypographyConfiguration,
-): string {
-  const fonts = globalThis.document?.fonts
+): Promise<string> {
   const requestedFamily = typography?.fontFamily?.trim() || undefined
-  let requestedFamilyAvailable: boolean | null = null
-  if (fonts && requestedFamily) {
-    try {
-      requestedFamilyAvailable = fonts.check(`16px "${requestedFamily}"`)
-    } catch (_error) {
-      requestedFamilyAvailable = false
-    }
-  }
+  const requestedFamilyAvailable = await localFontAvailability(requestedFamily)
 
   return stableStringify({
-    strategy: 'requested-family-v2',
+    strategy: 'requested-family-v3',
     requestedFamily: requestedFamily ?? null,
     requestedFamilyAvailable,
   })
@@ -465,7 +467,7 @@ export async function createLayoutAtlasFingerprint(
     browserEngineVersion: browser.version,
     viewport,
     typographyFingerprint: stableStringify(input.typography ?? {}),
-    resolvedFontFingerprint: getResolvedFontFingerprint(input.typography),
+    resolvedFontFingerprint: await getResolvedFontFingerprint(input.typography),
     layoutSettingsFingerprint: stableStringify(layoutSettings),
     presentationGeometryPipelineFingerprint:
       input.rendition.getPaginationGeometryPipelineFingerprint(),
@@ -522,6 +524,16 @@ export async function measureLayoutAtlas(
   // snapshot. Confirm that the actual renderer still matches before we create
   // any detached iframes, then once more before publishing the result.
   if (input.preparedFingerprint) await verifyCurrentConfiguration()
+  if (input.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+  const checkpoint = input.checkpoint
+  if (
+    checkpoint &&
+    (!checkpoint.fingerprint ||
+      !sameFingerprint(checkpoint.fingerprint, fingerprint))
+  ) {
+    checkpoint.sections = []
+    checkpoint.fingerprint = fingerprint
+  }
   const session = new LayoutMeasurementSession({
     book: input.book,
     renderer,
@@ -531,7 +543,14 @@ export async function measureLayoutAtlas(
   try {
     const measurements = await session.measure({
       signal: input.signal,
-      onProgress: input.onProgress,
+      completedSections: checkpoint?.sections,
+      onProgress: (progress) => {
+        if (checkpoint && !input.signal?.aborted) {
+          checkpoint.sections.length = progress.completed - 1
+          checkpoint.sections.push(progress.measurement)
+        }
+        input.onProgress?.(progress)
+      },
     })
     await verifyCurrentConfiguration()
     const atlas = buildLayoutAtlas(fingerprint, measurements, {

@@ -5,7 +5,6 @@ import { proxy, ref, snapshot, useSnapshot } from 'valtio'
 
 import type {
   Book,
-  CanonicalLocationIndex,
   LayoutAtlas,
   Location,
   Navigation,
@@ -52,12 +51,16 @@ import {
   layoutViewportPagesForPosition,
   LayoutAtlasConfigurationChangedError,
   measureLayoutAtlas,
+  type LayoutAtlasCheckpoint,
   type VisiblePaginationArtifactSet,
 } from '../lib/layout-atlas'
 import type { TypographyConfiguration } from '../state'
 import { defaultStyle } from '../styles'
 
-import { dfs, INode } from './tree'
+import { compareHref, indexToc, visibleTocItem } from './toc'
+import { INode } from './tree'
+
+export { compareHref } from './toc'
 
 function updateIndex(array: any[], deletedItemIndex: number) {
   const last = array.length - 1
@@ -111,21 +114,6 @@ function sameCanonicalProgress(
     JSON.stringify(left.metricIdentity ?? null) ===
       JSON.stringify(right.metricIdentity ?? null)
   )
-}
-
-export function compareHref(
-  sectionHref: string | undefined,
-  navitemHref: string | undefined,
-) {
-  if (sectionHref && navitemHref) {
-    const [target] = String(navitemHref).split('#')
-
-    return (
-      sectionHref.endsWith(target!) ||
-      // fix for relative nav path `../Text/example.html`
-      target?.endsWith(sectionHref)
-    )
-  }
 }
 
 const DEFAULT_CANONICAL_UNITS_PER_ESTIMATED_PAGE = 1800
@@ -182,11 +170,6 @@ export interface ISectionSnapshot {
   navitem?: INavItemSnapshot
 }
 
-interface TimelineItem {
-  location: Location
-  timestamp: number
-}
-
 /**
  * A domain event for every accepted canonical relocation. React snapshots are
  * intentionally not used as the event journal: several relocations can be
@@ -224,11 +207,21 @@ export function createUnproxiedAbortController(): AbortController {
 export class BookTab extends BaseTab {
   readonly instanceId = uuidv4()
   tocExpandedState: Record<string, boolean> = {}
+  currentNavItem?: INavItem
+  private tocForSection?: ReturnType<typeof indexToc>
+  private requestedTocId?: string
+  private selectedTocId?: string
   epub?: Book
   iframe?: Window & AsRef
   rendition?: Rendition & { manager?: any }
   nav?: Navigation
   locationToReturn?: Location
+  tocReturn?: {
+    cfi: string
+    itemId?: string
+    selectedId?: string
+    intent: number
+  }
   section?: ISection
   sections?: ISection[]
   results?: IMatch[]
@@ -238,12 +231,14 @@ export class BookTab extends BaseTab {
   private searchAbort?: AbortController
   private searchRequest = 0
   private imageIndexAbort?: AbortController
+  private imageIndexOffset = 0
+  private imageIndexFailures = 0
   /** Exact IndexedDB record backing this live EPUB instance. */
   private sourceFileRecord?: FileRecord
   /** One exact byte revision shared by Reader, LPE, canonical index and Atlas. */
   private publicationRevisionPromise?: Promise<string>
   private canonicalIndexAbort?: AbortController
-  private canonicalLocationIndex?: CanonicalLocationIndex
+  private linearSections?: ReadonlySet<number>
   private canonicalMetric?: ProgressMetric
   private canonicalFixedPageCount?: number
   private canonicalMetricIdentity?: CanonicalMetricIdentity
@@ -260,6 +255,9 @@ export class BookTab extends BaseTab {
   layoutAtlasNavigationEpoch = 0
   private visibleNavigationIntent = 0
   private layoutAtlasPendingKey?: string
+  private readonly layoutAtlasCheckpoint = ref<LayoutAtlasCheckpoint>({
+    sections: [],
+  })
   private layoutAtlasRetryTimer?: ReturnType<typeof setTimeout>
   private layoutAtlasRetryCount = 0
   private layoutAtlasPositionRetryTimer?: ReturnType<typeof setTimeout>
@@ -289,10 +287,7 @@ export class BookTab extends BaseTab {
     return this?.rendition?.manager?.container as HTMLDivElement | undefined
   }
 
-  timeline: TimelineItem[] = []
-  get location() {
-    return this.timeline[0]?.location
-  }
+  location?: Location
 
   /**
    * Keep a stable CFI outside the rendition lifecycle. A hidden rendition is
@@ -340,6 +335,9 @@ export class BookTab extends BaseTab {
 
   /** Cancel only unfinished background pagination; completed Atlas stays valid. */
   private prioritizeVisibleNavigation() {
+    this.tocReturn = undefined
+    this.selectedTocId = undefined
+    this.requestedTocId = undefined
     this.visibleNavigationIntent += 1
     this.layoutAtlasNavigationEpoch += 1
 
@@ -356,6 +354,7 @@ export class BookTab extends BaseTab {
   setActive(active: boolean) {
     this.active = active
     if (!active) {
+      this.tocReturn = undefined
       // A hidden tab has no trustworthy geometry. Discard the in-flight job;
       // a later visible pass can reuse its completed IndexedDB cache instead.
       this.layoutAtlasAbort?.abort()
@@ -408,13 +407,15 @@ export class BookTab extends BaseTab {
   /** Release the iframe, EPUB archive and their event listeners on tab close. */
   destroy() {
     this.destroyed = true
+    this.tocReturn = undefined
     this.active = false
     this.onRender = undefined
     this.canonicalIndexAbort?.abort()
     this.canonicalIndexAbort = undefined
     this.sourceFileRecord = undefined
     this.publicationRevisionPromise = undefined
-    this.canonicalLocationIndex = undefined
+    this.linearSections = undefined
+    this.canonicalIndexState = 'idle'
     this.canonicalMetric = undefined
     this.canonicalFixedPageCount = undefined
     this.canonicalMetricIdentity = undefined
@@ -425,7 +426,10 @@ export class BookTab extends BaseTab {
     this.searchRequest += 1
     this.imageIndexAbort?.abort()
     this.imageIndexAbort = undefined
+    this.imageIndexOffset = 0
+    this.imageIndexFailures = 0
     this.imageIndexState = 'idle'
+    this.layoutAtlasCheckpoint.sections = []
     this.layoutAtlasAbort?.abort()
     this.layoutAtlasRefreshGeneration += 1
     this.layoutAtlasIntent += 1
@@ -455,6 +459,11 @@ export class BookTab extends BaseTab {
     this.iframe = undefined
     this._el = undefined
     this.section = undefined
+    this.location = undefined
+    this.tocForSection = undefined
+    this.selectedTocId = undefined
+    this.requestedTocId = undefined
+    this.currentNavItem = undefined
     this.sections = undefined
     this.results = undefined
   }
@@ -604,10 +613,67 @@ export class BookTab extends BaseTab {
     return this.sections?.reduce((acc, s) => acc + (s.length ?? 0), 0) ?? 0
   }
 
+  revealCurrentNavItem() {
+    const parents = this.getNavPath().slice(0, -1)
+    if (parents.every(({ id }) => this.tocExpandedState[id] === true)) return
+    const expanded = { ...this.tocExpandedState }
+    for (const { id } of parents) expanded[id] = true
+    this.tocExpandedState = expanded
+  }
+
+  // Reflow from the chosen heading, not from the start of a page that
+  // also contains earlier headings. A page turn releases this target.
+  get resizeTarget() {
+    const item = this.currentNavItem
+    return item && item.id === this.selectedTocId ? item.href : undefined
+  }
+
+  displayNavItem(id: string, href: string) {
+    const cfi = this.location?.start.cfi
+    const itemId = this.currentNavItem?.id
+    const selectedId = this.selectedTocId
+    const pending = this.display(href, false)
+    const intent = this.navigationIntent
+    this.selectedTocId = id
+    this.requestedTocId = id
+    return pending
+      ?.then(() => {
+        if (
+          cfi &&
+          this.active &&
+          !this.destroyed &&
+          this.navigationIntent === intent
+        ) {
+          this.tocReturn = { cfi, itemId, selectedId, intent }
+        }
+      })
+      .catch((error) => {
+        if (this.navigationIntent !== intent) return
+        if (this.selectedTocId === id) this.selectedTocId = undefined
+        if (this.requestedTocId === id) this.requestedTocId = undefined
+        console.warn('Unable to open table of contents entry:', error)
+      })
+  }
+
+  undoTocNavigation() {
+    const previous = this.tocReturn
+    if (!previous) return
+    const pending = this.display(previous.cfi, false)
+    this.requestedTocId = previous.itemId
+    this.selectedTocId = previous.selectedId
+    const intent = this.navigationIntent
+    return pending?.catch((error) => {
+      if (this.navigationIntent !== intent) return
+      this.selectedTocId = undefined
+      this.requestedTocId = undefined
+      console.warn('Unable to restore the previous reading position:', error)
+    })
+  }
+
   toggle(id: string) {
     this.tocExpandedState = {
       ...this.tocExpandedState,
-      [id]: !this.tocExpandedState[id],
+      [id]: this.tocExpandedState[id] !== true,
     }
   }
 
@@ -694,10 +760,13 @@ export class BookTab extends BaseTab {
     const metricConfiguration = resolveProgressMetricConfiguration(
       record.progressMetricConfiguration,
     )
-    this.canonicalLocationIndex = record.index
-    this.canonicalMetric = createProgressMetric(
-      record.models,
-      metricConfiguration,
+    // The marker table already lives in IndexedDB. Per-page tracking only
+    // needs membership, not a reactive copy of every marker in the book.
+    this.linearSections = ref(
+      new Set(record.index.sections.map((section) => section.spineIndex)),
+    )
+    this.canonicalMetric = ref(
+      createProgressMetric(record.models, metricConfiguration),
     )
     this.canonicalFixedPageCount =
       record.models.length > 0 &&
@@ -777,7 +846,11 @@ export class BookTab extends BaseTab {
 
       let record = await db?.canonicalLocationIndices.get(this.book.id)
       if (
-        !isCurrentCanonicalLocationIndexRecord(record, this.book.id, revision) ||
+        !isCurrentCanonicalLocationIndexRecord(
+          record,
+          this.book.id,
+          revision,
+        ) ||
         record.models.length !==
           epub.spine.spineItems.filter((item) => item.linear).length
       ) {
@@ -815,14 +888,32 @@ export class BookTab extends BaseTab {
     }
   }
 
-  private async updateCanonicalProgress(cfi: string, epub = this.epub) {
-    if (!epub || !this.canonicalMetric || !this.canonicalLocationIndex) return
+  private async updateCanonicalProgress(
+    cfi: string,
+    epub = this.epub,
+    restore?: Partial<BookRecord>,
+  ) {
+    if (!epub || !this.canonicalMetric || !this.linearSections) return
 
+    // Never hold a restore point across I/O. With a warm section, commit the
+    // CFI and its metric together in the same event, including on tab close.
+    const commit = (progress?: Partial<BookRecord>) => {
+      const changes = { ...restore, ...progress }
+      restore = undefined
+      if (Object.keys(changes).length) this.updateBook(changes)
+    }
     const request = ++this.canonicalPositionRequest
     try {
-      const position = await epub.canonicalLocations.positionFromCfi(cfi, {
+      const result = epub.canonicalLocations.resolvePosition(cfi, {
         signal: this.canonicalIndexAbort?.signal,
       })
+      let position
+      if (result instanceof Promise) {
+        commit()
+        position = await result
+      } else {
+        position = result
+      }
       const currentCfi = this.readingLocationCfi
       if (
         !position ||
@@ -836,13 +927,7 @@ export class BookTab extends BaseTab {
 
       // Non-linear content is intentionally excluded from the reading-order
       // metric. Its CFI remains persisted, but it must not distort progress.
-      if (
-        !this.canonicalLocationIndex.sections.some(
-          (section) => section.spineIndex === position.spineIndex,
-        )
-      ) {
-        return
-      }
+      if (!this.linearSections.has(position.spineIndex)) return
 
       const metric = this.canonicalMetric.snapshotAt(position)
       const canonicalProgress: CanonicalProgressRecord = {
@@ -862,15 +947,18 @@ export class BookTab extends BaseTab {
       if (
         sameCanonicalProgress(this.book.canonicalProgress, canonicalProgress)
       ) {
-        if (this.book.percentage !== percentage) this.updateBook({ percentage })
+        if (this.book.percentage !== percentage) commit({ percentage })
         return
       }
 
-      this.updateBook({ canonicalProgress, percentage })
+      commit({ canonicalProgress, percentage })
       this.emitCanonicalProgress(canonicalProgress)
     } catch (error) {
       if ((error as { name?: string })?.name === 'AbortError') return
       console.warn('Unable to resolve canonical EPUB position:', error)
+    } finally {
+      // Missing, invalid or non-linear positions still have a valid restore CFI.
+      if (restore) commit()
     }
   }
 
@@ -1016,6 +1104,7 @@ export class BookTab extends BaseTab {
   }
 
   private applyLayoutAtlas(atlas: LayoutAtlas, fingerprintKey: string) {
+    this.layoutAtlasCheckpoint.sections = []
     this.clearLayoutAtlasRetry()
     this.clearLayoutAtlasPositionRetry()
     this.layoutAtlas = ref(atlas)
@@ -1039,7 +1128,7 @@ export class BookTab extends BaseTab {
     this.layoutPageIndex = undefined
     this.layoutViewportPageIndexes = undefined
     // This is a pure query rather than `reportLocation()`: emitting a
-    // synthetic relocation would write an unchanged CFI/timeline entry and
+    // synthetic relocation would write an unchanged CFI and
     // could create needless sync work. A manager query computes the current
     // leaf under the already-settled live layout without publishing an event.
     try {
@@ -1269,6 +1358,7 @@ export class BookTab extends BaseTab {
       }
 
       const measured = await measureLayoutAtlas({
+        checkpoint: this.layoutAtlasCheckpoint,
         book: epub,
         rendition,
         publicationRevision: revision,
@@ -1491,22 +1581,29 @@ export class BookTab extends BaseTab {
     this.locationToReturn = undefined
   }
 
-  mapSectionToNavItem(sectionHref: string) {
-    let navItem: NavItem | undefined
-    this.nav?.toc.forEach((item) =>
-      dfs(item as NavItem, (i) => {
-        if (compareHref(sectionHref, i.href)) navItem ??= i
-      }),
+  private updateCurrentNavItem(location: Location) {
+    const entries = this.tocForSection?.(location.start.href)
+    if (!entries) return
+    this.currentNavItem = visibleTocItem(
+      entries,
+      location,
+      (cfi) => this.rendition?.getRange(cfi),
+      this.requestedTocId ??
+        (this.location?.start.cfi === location.start.cfi
+          ? this.currentNavItem?.id
+          : undefined),
     )
-    return navItem
+    if (
+      this.currentNavItem?.id !== this.selectedTocId ||
+      (!this.requestedTocId && this.location?.start.cfi !== location.start.cfi)
+    ) {
+      this.selectedTocId = undefined
+    }
+    this.requestedTocId = undefined
   }
 
   get currentHref() {
     return this.location?.start.href
-  }
-
-  get currentNavItem() {
-    return this.section?.navitem
   }
 
   get view() {
@@ -1523,8 +1620,8 @@ export class BookTab extends BaseTab {
         if (!parentId) {
           navItem = undefined
         } else {
-          const index = this.nav.tocById[parentId]!
-          navItem = this.nav.getByIndex(parentId, index, this.nav.toc)
+          const parent = this.nav.get('#' + parentId)
+          navItem = Array.isArray(parent) ? undefined : parent
         }
       }
     }
@@ -1591,6 +1688,13 @@ export class BookTab extends BaseTab {
     })
   }
 
+  pauseImageIndex() {
+    if (this.imageIndexState !== 'indexing') return
+    this.imageIndexAbort?.abort()
+    this.imageIndexAbort = undefined
+    this.imageIndexState = 'idle'
+  }
+
   /**
    * Lazily index publication images when the gallery is opened. Each source
    * document is independent and becomes collectible before the next chapter,
@@ -1607,11 +1711,15 @@ export class BookTab extends BaseTab {
     const sections = this.sections
     if (!epub || !sections || this.destroyed) return
 
+    if (this.imageIndexState === 'failed') {
+      this.imageIndexOffset = 0
+      this.imageIndexFailures = 0
+    }
     this.imageIndexAbort?.abort()
     const controller = createUnproxiedAbortController()
     this.imageIndexAbort = controller
     this.imageIndexState = 'indexing'
-    let failedSections = 0
+    const start = this.imageIndexOffset
 
     const yieldControl = () =>
       new Promise<void>((resolve) => {
@@ -1627,7 +1735,7 @@ export class BookTab extends BaseTab {
       // Start immediately: media-heavy books previously kept the gallery empty
       // until every unrelated asset URL completed.
       const indexing = indexPublicationImages({
-        sections,
+        sections: sections.slice(start),
         assets: epub.resources.assets,
         resolvePublicationPath: (href) => epub.resolve(href, false),
         request: epub.load.bind(epub),
@@ -1643,6 +1751,7 @@ export class BookTab extends BaseTab {
           }
           const indexedSection = section as ISection
           indexedSection.images = images
+          this.imageIndexOffset = start + completed
           // Publish useful results immediately and otherwise batch snapshots
           // so a long text-only book does not cause one React render per spine.
           if (images.length > 0 || completed === total || completed % 8 === 0) {
@@ -1650,7 +1759,7 @@ export class BookTab extends BaseTab {
           }
         },
         onSectionError: (section, error) => {
-          failedSections += 1
+          this.imageIndexFailures += 1
           console.warn(
             `Unable to index images in EPUB section ${section.index ?? '?'}`,
             error,
@@ -1666,12 +1775,16 @@ export class BookTab extends BaseTab {
       }
       this.sections = ref([...sections])
       this.imageIndexState =
-        sections.length > 0 && failedSections === sections.length
+        sections.length > 0 && this.imageIndexFailures === sections.length
           ? 'failed'
           : 'ready'
     } catch (error) {
       if ((error as { name?: string })?.name === 'AbortError') return
-      if (!this.destroyed && this.epub === epub) {
+      if (
+        !this.destroyed &&
+        this.epub === epub &&
+        this.imageIndexAbort === controller
+      ) {
         this.imageIndexState = 'failed'
         console.warn('Unable to index EPUB images:', error)
       }
@@ -1700,9 +1813,6 @@ export class BookTab extends BaseTab {
     }
     this.epub = ref(epub)
 
-    this.epub.loaded.navigation.then((nav) => {
-      if (!this.destroyed && this.epub === epub) this.nav = nav
-    })
     this.epub.loaded.spine.then((spine: any) => {
       if (this.destroyed || this.epub !== epub) return
       const sections = spine.spineItems as ISection[]
@@ -1711,16 +1821,19 @@ export class BookTab extends BaseTab {
       // source document in memory solely to estimate pages. The canonical
       // generator below processes one independent source document at a time.
       this.sections = ref(sections)
-      this.epub!.loaded.navigation.then(() => {
+      epub.loaded.navigation.then((nav) => {
         if (this.destroyed || this.epub !== epub) return
+        this.nav = nav
+        const entries = indexToc(nav.toc)
+        this.tocForSection = entries
         sections.forEach((section) => {
-          section.navitem = this.mapSectionToNavItem(section.href)
+          section.navitem = entries(section.href)[0]
         })
+        if (this.location) this.updateCurrentNavItem(this.location)
       })
 
       this.prepareStablePageCount()
       this.calculatePageCount()
-      void this.initializeCanonicalLocations(epub, file)
     })
     this.rendition = ref(
       this.epub.renderTo(el, {
@@ -1737,6 +1850,12 @@ export class BookTab extends BaseTab {
       this.onRender?.()
     })
 
+    this.rendition.on('resized', (_size: unknown, target?: string) => {
+      if (target && target === this.resizeTarget) {
+        this.requestedTocId = this.selectedTocId
+      }
+    })
+
     this.rendition.on('relocated', (loc: Location) => {
       const start = loc.start
       if (!start?.cfi) return
@@ -1744,21 +1863,24 @@ export class BookTab extends BaseTab {
       // A hidden tab is temporarily resized to 0x0. Its intermediate
       // `relocated` events must not overwrite the position of the visible
       // reader, but the first visible render must always be accepted.
-      if (!this.active) return
+      if (!this.active || this.epub !== epub) return
+
+      // Even an idle callback may run while the initial iframe is loading.
+      // Let the first visible location win before indexing the whole book.
+      if (this.canonicalIndexState === 'idle') {
+        void this.initializeCanonicalLocations(epub, file)
+      }
 
       const previousRestoreCfi = this.readingLocationCfi
       this.lastReadingLocationCfi = start.cfi
+      this.updateCurrentNavItem(loc)
       this.rendered = true
-      this.timeline.unshift({
-        location: loc,
-        timestamp: Date.now(),
-      })
+      this.location = loc
       if (this.updateLayoutPagePosition(loc, true)) {
         this.clearLayoutAtlasPositionRetry()
       }
 
-      // Persist the CFI immediately. Canonical position resolution is
-      // asynchronous by design but must never delay restoration/sync fallback.
+      // A cold canonical section must never delay restoration/sync fallback.
       const changes: Partial<BookRecord> = {}
       if (this.book.cfi !== start.cfi) changes.cfi = start.cfi
 
@@ -1786,9 +1908,8 @@ export class BookTab extends BaseTab {
         }
       }
 
-      if (this.canonicalMetric && this.canonicalLocationIndex) {
-        if (Object.keys(changes).length > 0) this.updateBook(changes)
-        void this.updateCanonicalProgress(start.cfi, epub)
+      if (this.canonicalMetric && this.linearSections) {
+        void this.updateCanonicalProgress(start.cfi, epub, changes)
         return
       }
 
@@ -1995,10 +2116,10 @@ export class Reader {
 
   resize() {
     this.groups.forEach(({ bookTabs }) => {
-      bookTabs.forEach(({ rendition }) => {
+      bookTabs.forEach((tab) => {
         try {
-          if (rendition?.manager) {
-            rendition.resize()
+          if (tab.rendition?.manager) {
+            tab.rendition.resize(undefined, undefined, tab.resizeTarget)
           }
         } catch (error) {
           console.error('Error resizing rendition:', error)

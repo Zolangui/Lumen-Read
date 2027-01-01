@@ -1,4 +1,6 @@
 import { runInNewContext } from 'node:vm'
+
+import JSZip from 'jszip'
 import {
   describe,
   it,
@@ -9,13 +11,56 @@ import {
   afterEach,
   vi,
 } from 'vitest'
+
 import Book from '../src/book'
 import { EpubError } from '../src/utils/core'
+
 import { getFixtureUrl } from './helpers'
 
 describe('Book', () => {
+  it('recovers a stale NCX cover link only when the OPF names a real cover page', async () => {
+    const zip = new JSZip()
+    zip.file(
+      'META-INF/container.xml',
+      '<container><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+    )
+    zip.file(
+      'book.opf',
+      `<package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+      <metadata/><manifest>
+        <item id="nav" href="Text/book.ncx" media-type="application/x-dtbncx+xml"/>
+        <item id="cover" href="titlepage.xhtml" media-type="application/xhtml+xml"/>
+        <item id="chapter" href="Text/real.xhtml" media-type="application/xhtml+xml"/>
+      </manifest><spine toc="nav"><itemref idref="cover"/><itemref idref="chapter"/></spine>
+      <guide><reference type="cover" title="Cover" href="titlepage.xhtml"/></guide>
+    </package>`,
+    )
+    zip.file(
+      'Text/book.ncx',
+      `<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>
+      <navPoint id="a"><navLabel><text>Capa</text></navLabel><content src="gone.xhtml"/></navPoint>
+      <navPoint id="b"><navLabel><text>Cover</text></navLabel><content src="real.xhtml#ok"/></navPoint>
+      <navPoint id="c"><navLabel><text>Other</text></navLabel><content src="missing.xhtml"/></navPoint>
+    </navMap></ncx>`,
+    )
+    zip.file('titlepage.xhtml', '<html><body>Cover</body></html>')
+    zip.file('Text/real.xhtml', '<html><body id="ok">Chapter</body></html>')
+    const book = new Book(await zip.generateAsync({ type: 'arraybuffer' }))
+    try {
+      await book.ready
+      expect(book.navigation.toc.map((item) => item.href)).toEqual([
+        'titlepage.xhtml',
+        'Text/real.xhtml#ok',
+        'Text/missing.xhtml',
+      ])
+      expect(book.spine.get(book.navigation.toc[0]!.href)?.index).toBe(0)
+    } finally {
+      book.destroy()
+    }
+  })
+
   describe('Unarchived', () => {
-    var book = new Book(getFixtureUrl('/alice/OPS/package.opf'))
+    const book = new Book(getFixtureUrl('/alice/OPS/package.opf'))
 
     it('should open a epub', async () => {
       await book.opened
@@ -31,7 +76,7 @@ describe('Book', () => {
   })
 
   describe('Archived epub', () => {
-    var book = new Book(getFixtureUrl('/alice.epub'))
+    const book = new Book(getFixtureUrl('/alice.epub'))
     afterAll(async () => {
       await book.replacementsReady
     })
@@ -42,8 +87,14 @@ describe('Book', () => {
       expect(book.archive).toBeTruthy()
     })
 
+    it('resolves every Alice TOC destination to a spine section', async () => {
+      const nav = await book.loaded.navigation
+      expect(nav.toc.length).toBeGreaterThan(1)
+      for (const item of nav.toc) expect(book.spine.get(item.href)).toBeTruthy()
+    })
+
     it('should have a blob coverUrl', async () => {
-      let coverUrl = await book.coverUrl()
+      const coverUrl = await book.coverUrl()
       expect(coverUrl).toMatch(/^blob:/)
     })
   })
@@ -67,7 +118,7 @@ describe('Book', () => {
     })
 
     it('should have a blob coverUrl', async () => {
-      let coverUrl = await book.coverUrl()
+      const coverUrl = await book.coverUrl()
       expect(coverUrl).toMatch(/^blob:/)
     })
   })
@@ -105,7 +156,7 @@ describe('Book', () => {
   })
 
   describe('Archived epub without cover', () => {
-    var book = new Book(getFixtureUrl('/alice_without_cover.epub'))
+    const book = new Book(getFixtureUrl('/alice_without_cover.epub'))
     afterAll(async () => {
       await book.replacementsReady
     })
@@ -117,7 +168,7 @@ describe('Book', () => {
     })
 
     it('should have a empty coverUrl', async () => {
-      let coverUrl = await book.coverUrl()
+      const coverUrl = await book.coverUrl()
       expect(coverUrl).toBeNull()
     })
   })

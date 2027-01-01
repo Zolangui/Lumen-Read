@@ -253,7 +253,14 @@ function mediaSegmentId(path: readonly number[]): string {
 
 /** Counts Unicode code points rather than JavaScript UTF-16 code units. */
 export function codePointLength(value: string): number {
-  return Array.from(value).length
+  let length = value.length
+  for (let i = 0; i < value.length; i++) {
+    if (value.codePointAt(i)! > 0xffff) {
+      length--
+      i++
+    }
+  }
+  return length
 }
 
 /**
@@ -275,6 +282,7 @@ export function codePointOffsetToUtf16(
     )
   }
 
+  if (total === value.length) return codePointOffset
   let currentCodePoint = 0
   let utf16Offset = 0
   for (const character of value) {
@@ -439,16 +447,22 @@ export function createTextPosition(
   codePointOffset: number,
   cfiForText: (node: Text, utf16Offset: number) => string,
 ): TextPosition {
-  const domUtf16Offset = codePointOffsetToUtf16(
-    segment.node.data,
+  // A source with no surrogate pairs has identical DOM and code-point
+  // offsets. Avoid scanning the entire text twice for every marker.
+  const domUtf16Offset =
+    segment.utf16Length === segment.codePointLength &&
+    Number.isInteger(codePointOffset) &&
+    codePointOffset >= 0 &&
+    codePointOffset <= segment.codePointLength
+      ? codePointOffset
+      : codePointOffsetToUtf16(segment.node.data, codePointOffset)
+  return {
+    ...positionBase(content, segment, cfiForText(segment.node, domUtf16Offset)),
+    kind: 'text',
     codePointOffset,
-  )
-  return createTextPositionFromUtf16(
-    content,
-    segment,
     domUtf16Offset,
-    cfiForText,
-  )
+    isCodePointBoundary: true,
+  }
 }
 
 /**
@@ -605,12 +619,15 @@ export class CanonicalLocationIndexBuilder {
           this.nextMarkerCodePointOffset += this.markerCodePointInterval
         }
         this.totalCodePoints = end
-        this.lastPosition = createTextPosition(
-          content,
-          segment,
-          segment.codePointLength,
-          cfiForText,
-        )
+        // Only the last segment can supply this section's terminal position.
+        if (segment === content.segments[content.segments.length - 1]) {
+          this.lastPosition = createTextPosition(
+            content,
+            segment,
+            segment.codePointLength,
+            cfiForText,
+          )
+        }
         continue
       }
 

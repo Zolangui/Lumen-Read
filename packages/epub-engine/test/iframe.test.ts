@@ -100,6 +100,31 @@ describe('IframeView', () => {
   })
 
   describe('create()', () => {
+    it('starts pagination at the real viewport without reserving a spread yet', () => {
+      const view = createView(undefined, { flow: 'paginated' })
+      const iframe = view.create()
+      expect(iframe.style.width).toBe('800px')
+      expect(iframe.style.height).toBe('600px')
+      expect(view.element.style.width).toBe('0px')
+      expect(view._width).toBe(0)
+      expect(iframe.style.visibility).toBe('hidden')
+    })
+
+    it('does not force a viewport for scrolled, fixed or unmeasured views', () => {
+      const fixed = createView(undefined, { flow: 'paginated' })
+      fixed.layout.name = 'pre-paginated'
+      const unknown = createView(undefined, { flow: 'paginated' })
+      unknown.layout.width = 0
+      for (const view of [
+        fixed,
+        unknown,
+        createView(undefined, { flow: 'scrolled' }),
+      ]) {
+        expect(view.create().style.width).toBe('0px')
+        expect(view.create().style.height).toBe('0px')
+      }
+    })
+
     it('should create an iframe element', () => {
       const view = createView()
       const iframe = view.create()
@@ -664,7 +689,6 @@ describe('IframeView', () => {
     it('runs before and after real pagination while the final iframe is hidden', async () => {
       const order: string[] = []
       const candidate = { mode: 'published' }
-      let view!: IframeView
       const preparePagination = vi.fn((context) => {
         order.push('prepare')
         expect(context.view).toBe(view)
@@ -691,7 +715,7 @@ describe('IframeView', () => {
         expect(view.element.style.visibility).toBe('hidden')
         expect(view.iframe!.style.visibility).toBe('hidden')
       })
-      view = prepareLifecycleView({
+      const view = prepareLifecycleView({
         preparePagination,
         beforePagination,
         afterPagination,

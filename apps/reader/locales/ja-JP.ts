@@ -39,18 +39,19 @@ export default {
   'typography.page_view.single_page': '片ページ',
   'typography.page_view.double_page': '見開きページ',
   'typography.font_family': 'フォントファミリー',
-  'typography.font_family_hint':
-    '標準フォントを選ぶか、このデバイスにインストールされているフォントを読み込んでください。',
-  'typography.font_family_load_local': 'デバイスのフォントを読み込む',
-  'typography.font_family_loading': 'フォントを読み込んでいます...',
-  'typography.font_family_ready': 'デバイスのフォントを読み込みました',
-  'typography.font_family_unsupported':
-    'このブラウザではデバイスのフォントを一覧表示できません。フォント名は手入力できます。',
+  'typography.font_family_hint': '開くとこの端末のフォントを確認します。',
+  'typography.font_family_load_local': '端末のフォントを読み込む',
+  'typography.font_family_loading': 'フォントを確認中…',
+  'typography.font_family_ready': '使用可能なフォント · {count}',
+  'typography.font_family_partial':
+    '一覧にないフォントは名前を入力して確認できます。',
   'typography.font_family_failed':
-    'デバイスのフォントを読み込めませんでした。フォント名は手入力できます。',
-  'typography.font_family_custom': 'カスタムフォント名',
-  'typography.font_family_custom_placeholder':
-    'インストール済みフォント名を入力',
+    '一覧を取得できませんでした。再試行するか名前を入力してください。',
+  'typography.font_family_search': 'フォント名で検索',
+  'typography.font_family_test': 'この名前を確認',
+  'typography.font_family_unavailable':
+    'ブラウザーでこのフォントを読み込めませんでした。',
+  'typography.font_family_refresh': '再確認',
   'typography.font_size': 'フォントサイズ',
   'typography.font_weight': 'フォントウェイト',
   'typography.line_height': '行の高さ',
@@ -187,9 +188,11 @@ export default {
 
   // TOC View
   'toc.header': '目次',
+  'toc.return': '前の読書位置に戻る',
 
   // Image View
   'image.header': '画像',
+  'image.version': '画像のバージョン',
   'image.untitled_section': '無題のセクション',
   'image.indexing': '画像を検索しています…',
   'image.empty': 'この本には画像が見つかりませんでした。',
@@ -204,6 +207,9 @@ export default {
   // Timeline View
   'timeline.header': '読書統計',
   'timeline.today_time': '今日の読書時間',
+  'timeline.time_minutes': '分のみ',
+  'timeline.time_seconds': '分と秒',
+  'timeline.time_hidden': '非表示',
   'timeline.streak': '連続日数',
   'timeline.day': '日',
   'timeline.days': '日',

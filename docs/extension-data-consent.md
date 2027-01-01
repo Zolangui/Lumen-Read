@@ -13,9 +13,16 @@ sync backend; opting in sends data directly to the user's chosen service.
 | Allow local model downloads                             | No content categories; optional download hosts only                                 | Hugging Face model assets; inference stays on-device                                                     |
 | Connect a loopback provider                             | Optional localhost host permission only                                             | User-controlled localhost server, not a cloud provider                                                   |
 
-`technicalAndInteraction` is included for optional sync of reading state; it
-does not enable analytics. Firefox may offer that category as an optional
-installation checkbox. No sync runs unless the user authorizes Dropbox.
+The Firefox package omits Dropbox when the reader has no nonblank
+`NEXT_PUBLIC_DROPBOX_CLIENT_ID`. This removes the unusable sync controls,
+OAuth identity permission, Dropbox origins and technical data checkbox.
+Reading, local ZIP backups and optional AI remain available.
+
+Firefox builds with a configured Dropbox client include `technicalAndInteraction`
+for optional sync of reading state and preferences. Firefox presents this
+category as an optional installation checkbox. It does not enable analytics.
+The Authorize button requests access to the HTTPS API and content endpoints
+along with the sync data categories. No sync runs without Dropbox authorization.
 
 Synced book records also include saved chat sessions, covered by the optional
 `personalCommunications` category. No chat history is transmitted by local reading.

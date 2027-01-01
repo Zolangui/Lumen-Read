@@ -29,17 +29,19 @@ export default {
   'typography.page_view.double_page': 'Double page',
   'typography.font_family': 'Police',
   'typography.font_family_hint':
-    'Choisissez une police standard ou chargez les polices installées sur cet appareil.',
-  'typography.font_family_load_local': 'Charger les polices de cet appareil',
-  'typography.font_family_loading': 'Chargement des polices...',
-  'typography.font_family_ready': 'Polices de cet appareil chargées',
-  'typography.font_family_unsupported':
-    'Ce navigateur ne peut pas afficher les polices de cet appareil. Vous pouvez tout de même saisir un nom de police.',
+    'Ouvrez pour vérifier les polices de cet appareil.',
+  'typography.font_family_load_local': 'Charger les polices de l’appareil',
+  'typography.font_family_loading': 'Vérification des polices…',
+  'typography.font_family_ready': 'Polices disponibles · {count}',
+  'typography.font_family_partial':
+    'La liste peut être incomplète. Recherchez un autre nom pour le tester.',
   'typography.font_family_failed':
-    'Impossible de charger les polices de cet appareil. Vous pouvez tout de même saisir un nom de police.',
-  'typography.font_family_custom': 'Famille de police personnalisée',
-  'typography.font_family_custom_placeholder':
-    'Saisissez un nom de police installée',
+    'Impossible de lister les polices. Réessayez ou testez un nom.',
+  'typography.font_family_search': 'Rechercher une police',
+  'typography.font_family_test': 'Tester ce nom',
+  'typography.font_family_unavailable':
+    'Le navigateur n’a pas pu charger cette police.',
+  'typography.font_family_refresh': 'Vérifier à nouveau',
   'typography.font_size': 'Taille de police',
   'typography.font_weight': 'Graisse',
   'typography.line_height': 'Interligne',
@@ -162,7 +164,9 @@ export default {
   'annotation.empty_annotations':
     'Surlignez du texte pour ajouter des annotations ou des notes.',
   'toc.header': 'Table des matieres',
+  'toc.return': 'Revenir à la position précédente',
   'image.header': "Galerie d'images",
+  'image.version': 'Version de l’image',
   'image.untitled_section': 'Section sans titre',
   'image.indexing': 'Recherche des images…',
   'image.empty': 'Aucune image trouvée dans ce livre.',
@@ -173,6 +177,9 @@ export default {
   'search.collapse_results': 'Masquer les résultats',
   'timeline.header': 'Statistiques de lecture',
   'timeline.today_time': "Temps aujourd'hui",
+  'timeline.time_minutes': 'Minutes seulement',
+  'timeline.time_seconds': 'Minutes et secondes',
+  'timeline.time_hidden': 'Masqué',
   'timeline.streak': 'Serie',
   'timeline.day': 'Jour',
   'timeline.days': 'Jours',

@@ -64,7 +64,8 @@ function verifyExtensionOutput(directory, expectedVersion) {
   )
   const consent =
     manifest.browser_specific_settings?.gecko?.data_collection_permissions
-  if (consent) {
+  if (manifest.browser_specific_settings?.gecko) {
+    assert(consent, 'Firefox data declaration missing')
     assert.deepEqual(
       consent.required,
       ['none'],
@@ -74,13 +75,32 @@ function verifyExtensionOutput(directory, expectedVersion) {
       'authenticationInfo',
       'personalCommunications',
       'websiteContent',
-      'technicalAndInteraction',
     ]) {
       assert(
         consent.optional?.includes(type),
         `Missing optional data category: ${type}`,
       )
     }
+    const sync = manifest.permissions.includes('identity')
+    assert.equal(
+      manifest.host_permissions?.length ?? 0,
+      0,
+      'Firefox must not require host access at installation',
+    )
+    assert.equal(
+      consent.optional.includes('technicalAndInteraction'),
+      sync,
+      'Firefox technical consent must match Dropbox availability',
+    )
+    assert.deepEqual(
+      manifest.optional_host_permissions.filter((host) =>
+        host.includes('dropboxapi.com'),
+      ),
+      sync
+        ? ['https://api.dropboxapi.com/*', 'https://content.dropboxapi.com/*']
+        : [],
+      'Only configured Dropbox builds may request the two optional API hosts',
+    )
   }
   const visit = (folder) => {
     for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {

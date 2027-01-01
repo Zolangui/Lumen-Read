@@ -356,8 +356,21 @@ class IframeView implements IEventEmitter<IframeViewEvents> {
     this.element.style.visibility = 'hidden'
     this.iframe.style.visibility = 'hidden'
 
-    this.iframe.style.width = '0'
-    this.iframe.style.height = '0'
+    // With a zero-sized viewport Firefox can lay out every paragraph at
+    // subpixel width, then paginate the whole chapter again on expand().
+    // Size only the hidden iframe. The wrapper stays collapsed until we
+    // know the actual extent, so adjacent spreads do not move prematurely.
+    const layout = this.layout
+    const hasViewport =
+      this.settings.flow === 'paginated' &&
+      layout &&
+      !this.isFixedLayout &&
+      Number.isFinite(layout.width) &&
+      layout.width > 0 &&
+      Number.isFinite(layout.height) &&
+      layout.height > 0
+    this.iframe.style.width = hasViewport ? layout.width + 'px' : '0'
+    this.iframe.style.height = hasViewport ? layout.height + 'px' : '0'
     this._width = 0
     this._height = 0
 

@@ -14,6 +14,9 @@ import type { CanonicalPosition, ProgressMetricSnapshot } from '@flow/epubjs'
 import type { CanonicalMetricIdentity, CanonicalProgressRecord } from '../db'
 import { isSupportedCanonicalProgressRecord } from '../db'
 import { reader, useReaderSnapshot } from '../models'
+import { type Settings, useSettings } from '../state'
+
+import { useAction } from './useAction'
 
 /** Historical session shape retained exactly for existing users. */
 export interface LegacyReadingSession {
@@ -95,7 +98,6 @@ type ActiveReadingSegment = ActiveLegacySegment | ActiveCanonicalSegment
 const STORAGE_KEY = 'readingStats'
 const STORAGE_SCHEMA_VERSION = 2
 const PAGE_THRESHOLD_MS = 8000 // legacy fallback only
-const READING_TIME_REFRESH_MS = 5000
 const MIN_CANONICAL_MOVEMENT_DWELL_MS = 3000
 const MAX_CANONICAL_BURST_UNITS = 2 * 1800
 const MAX_CANONICAL_UNITS_PER_SECOND = 400
@@ -533,10 +535,13 @@ export function qualifiedCanonicalMovementUnits(
   return forwardUnits <= maximumPlausibleUnits ? forwardUnits : 0
 }
 
-export function useReadingTracker() {
+export function useReadingTracker(
+  display: NonNullable<Settings['todayTimeDisplay']>,
+) {
   const { focusedBookTab, focusedIndex, groups } = useReaderSnapshot()
   const [stats, setStats] = useState<ReadingStats>(loadStats)
   const [activeSessionSeconds, setActiveSessionSeconds] = useState(0)
+  const [startedAt, setStartedAt] = useState<number>()
   const [today, setToday] = useState(getTodayDate)
   const activeSegmentRef = useRef<ActiveReadingSegment>()
   const focusedContextRef = useRef<ReadingContext>()
@@ -554,6 +559,7 @@ export function useReadingTracker() {
 
   const refreshActiveTime = (now = Date.now()) => {
     const segment = activeSegmentRef.current
+    setStartedAt(segment?.startedAt)
     setActiveSessionSeconds(segment ? segmentDurationSeconds(segment, now) : 0)
     setToday(getDateForTimestamp(now))
   }
@@ -585,6 +591,7 @@ export function useReadingTracker() {
     if (!segment) return false
 
     activeSegmentRef.current = undefined
+    setStartedAt(undefined)
     setActiveSessionSeconds(0)
 
     const durationSeconds = segmentDurationSeconds(segment, endedAt)
@@ -830,6 +837,7 @@ export function useReadingTracker() {
     }
 
     let pageShown = true
+    let midnightTimer: ReturnType<typeof setTimeout>
     const syncForeground = () => {
       const now = Date.now()
       rollSegmentAtLocalMidnight(now)
@@ -845,6 +853,12 @@ export function useReadingTracker() {
         flushActiveSegment(now)
       }
       refreshActiveTime(now)
+      clearTimeout(midnightTimer)
+      if (pageShown && document.visibilityState === 'visible') {
+        const midnight = new Date(now)
+        midnight.setHours(24, 0, 0, 0)
+        midnightTimer = setTimeout(syncForeground, midnight.getTime() - now)
+      }
     }
     const onPageHide = () => {
       pageShown = false
@@ -860,11 +874,10 @@ export function useReadingTracker() {
     window.addEventListener('focus', syncForeground)
     window.addEventListener('pagehide', onPageHide)
     window.addEventListener('pageshow', onPageShow)
-    const interval = setInterval(syncForeground, READING_TIME_REFRESH_MS)
     syncForeground()
 
     return () => {
-      clearInterval(interval)
+      clearTimeout(midnightTimer)
       document.removeEventListener('visibilitychange', syncForeground)
       window.removeEventListener('blur', syncForeground)
       window.removeEventListener('focus', syncForeground)
@@ -902,6 +915,28 @@ export function useReadingTracker() {
       ),
     [stats.sessions, today],
   )
+  // Only the visible clock needs ticks. Accounting always uses the original
+  // segment timestamps, including across changes of display preference.
+  useEffect(() => {
+    if (startedAt === undefined) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const tick = () => {
+      const segment = activeSegmentRef.current
+      if (!segment || segment.startedAt !== startedAt) return
+      const now = Date.now()
+      const elapsed = segmentDurationSeconds(segment, now)
+      setActiveSessionSeconds(elapsed)
+      // The first full second also qualifies today's reading streak.
+      const total = recordedSecondsToday + elapsed
+      if (display === 'hidden' && total > 0) return
+      const seconds =
+        total === 0 || display === 'seconds' ? 1 : 60 - (total % 60)
+      timer = setTimeout(tick, startedAt + (elapsed + seconds) * 1000 - now)
+    }
+    tick()
+    return () => clearTimeout(timer)
+  }, [startedAt, recordedSecondsToday, display])
+
   const todaySeconds = recordedSecondsToday + activeSessionSeconds
   const streakChange = calculateStreak(stats.lastReadDate, today)
   const currentStreak =
@@ -920,7 +955,11 @@ export function useReadingTracker() {
 export function ReadingTrackerProvider({
   children,
 }: PropsWithChildren<unknown>) {
-  const value = useReadingTracker()
+  const [action] = useAction()
+  const [{ todayTimeDisplay = 'minutes' }] = useSettings()
+  const value = useReadingTracker(
+    action === 'timeline' ? todayTimeDisplay : 'hidden',
+  )
   return createElement(ReadingTrackerContext.Provider, { value }, children)
 }
 

@@ -232,25 +232,25 @@ describe('section', () => {
 
     it('rebinds standalone Section hook callbacks to the measurement clone', async () => {
       const original = new Section(createMockSpineItem())
-      let callbackContext: Section | undefined
+      const contexts: Section[] = []
       original.hooks!.content.register(function (this: Section) {
-        callbackContext = this
+        contexts.push(this)
         this.output = 'measurement-only'
       })
 
       const clone = original.cloneForMeasurement()
       await clone.hooks!.content.trigger()
 
-      expect(callbackContext).toBe(clone)
+      expect(contexts[0]).toBe(clone)
       expect(clone.output).toBe('measurement-only')
       expect(original.output).toBeUndefined()
     })
 
     it('does not retain a bare live Hook as a callback context', async () => {
       const hooks = { content: new Hook(), serialize: new Hook() }
-      let callbackContext: Hook | undefined
+      const contexts: Hook[] = []
       hooks.content.register(function (this: Hook) {
-        callbackContext = this
+        contexts.push(this)
         this.clear()
       })
       const original = new Section(createMockSpineItem(), hooks)
@@ -258,7 +258,7 @@ describe('section', () => {
 
       await clone.hooks!.content.trigger()
 
-      expect(callbackContext).toBe(clone.hooks!.content)
+      expect(contexts[0]).toBe(clone.hooks!.content)
       expect(hooks.content.list()).toHaveLength(1)
     })
 
@@ -497,6 +497,22 @@ describe('section', () => {
   })
 
   describe('cfiFromElement()', () => {
+    it('keeps gallery CFIs identical in a single immutable scan', () => {
+      const doc = parseXML(
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body>start<img id='a'/><!--note--><p>mixed <img id='b'/> text</p><img/></body></html>",
+        'application/xhtml+xml',
+      )
+      const section = new Section(createMockSpineItem({ cfiBase: '/6/4' }))
+      const locate = section.createSourceElementLocator()
+      const images = Array.from(doc.querySelectorAll('img'))
+      expect(images.map(locate)).toEqual(
+        images.map((image) => section.cfiFromElement(image)),
+      )
+      doc.body.insertBefore(doc.createElement('p'), images[0]!)
+      const rescan = section.createSourceElementLocator()
+      expect(rescan(images[0]!)).toBe(section.cfiFromElement(images[0]!))
+    })
+
     it('creates EpubCFI from element and cfiBase', () => {
       const doc = parseXML(
         "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>Hello</p></body></html>",

@@ -13,6 +13,7 @@ import {
   DropboxConsentDeniedError,
   getDropboxRefreshToken,
   hasDropboxDataPermission,
+  isDropboxAvailable,
   OAUTH_SUCCESS_MESSAGE,
 } from '@flow/reader/sync'
 
@@ -111,7 +112,7 @@ export const Settings: React.FC = () => {
           </div>
 
           {/* Synchronization */}
-          <Synchronization />
+          {isDropboxAvailable() && <Synchronization />}
 
           <BackupSettings />
 

@@ -227,6 +227,7 @@ function safePreferences(raw: unknown): Record<string, string> {
     } else {
       if (!record(value)) invalid()
       const allowed = [
+        'todayTimeDisplay',
         'theme',
         'locale',
         'fontSize',
@@ -241,6 +242,11 @@ function safePreferences(raw: unknown): Record<string, string> {
         'verticalInset',
       ]
       if (Object.keys(value).some((field) => !allowed.includes(field)))
+        invalid()
+      if (
+        value.todayTimeDisplay !== undefined &&
+        !['minutes', 'seconds', 'hidden'].includes(value.todayTimeDisplay)
+      )
         invalid()
       for (const field of ['locale', 'fontSize', 'fontFamily'])
         if (value[field] !== undefined && typeof value[field] !== 'string')

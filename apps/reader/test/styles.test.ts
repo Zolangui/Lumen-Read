@@ -13,6 +13,19 @@ import {
 } from '../src/styles'
 
 describe('reader typography stylesheet', () => {
+  it('keeps family matching and falls back to the exact local face tested in the picker', () => {
+    const css = buildCustomStyleCss({ fontFamily: 'Arial Bold' })
+    expect(css).toContain(
+      'font-family: "Arial Bold", "Lumen Local Arial Bold" !important;',
+    )
+    expect(css).toContain(
+      'src: local("Arial Bold"), local("Arial Bold Regular");',
+    )
+    expect(buildCustomStyleCss({ fontFamily: 'serif' })).not.toContain(
+      '@font-face',
+    )
+  })
+
   it('provides an accessible fallback link without overriding author priority', () => {
     expect(defaultStyle['a:any-link'].color).toBe(
       `var(${READER_LINK_COLOR_PROPERTY}, ${LIGHT_READER_LINK_COLOR})`,

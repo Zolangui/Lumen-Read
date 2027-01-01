@@ -47,6 +47,7 @@ export function useZenMode() {
 export interface Settings extends TypographyConfiguration {
   theme?: ThemeConfiguration
   locale?: string
+  todayTimeDisplay?: 'minutes' | 'seconds' | 'hidden'
 }
 
 export interface TypographyConfiguration {
@@ -57,8 +58,6 @@ export interface TypographyConfiguration {
   spread?: RenditionSpread
   zoom?: number
   contentWidthPercent?: number
-  lineLength?: number
-  columnGap?: number
   verticalInset?: number
 }
 

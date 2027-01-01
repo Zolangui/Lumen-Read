@@ -26,7 +26,7 @@ export function flatTree<T extends INode>(
   const newNode = {
     ...node,
     depth,
-    expanded: expandedState[node.id] ?? false,
+    expanded: expandedState[node.id] === true,
   }
 
   const children = newNode.expanded

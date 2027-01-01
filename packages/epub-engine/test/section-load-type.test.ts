@@ -39,6 +39,18 @@ const LOOSE_HTML = `<html><body><p id="c">A & B<br></p></body></html>`
 // unterminated RCDATA start tag, swallowing the rest of the document.
 const SELF_CLOSING_TITLE = `<html xmlns="http://www.w3.org/1999/xhtml"><head><title/></head><body><p id="c">Hello world</p></body></html>`
 
+describe('parsing existing section markup', () => {
+  it('uses the same XHTML rules without requesting the chapter again', () => {
+    const section = makeSection('chapter.html', 'application/xhtml+xml')
+    expect(
+      section.parseSource(SELF_CLOSING_TITLE).getElementById('c')?.textContent,
+    ).toBe('Hello world')
+    expect(
+      section.parseSource(LOOSE_HTML).getElementById('c')?.textContent,
+    ).toBe('A & B')
+  })
+})
+
 describe('mediaTypeToRequestType', () => {
   it('maps document media-types to parse tokens', () => {
     expect(mediaTypeToRequestType('application/xhtml+xml')).toBe('xhtml')

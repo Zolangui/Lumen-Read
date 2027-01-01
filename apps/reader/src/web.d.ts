@@ -18,5 +18,5 @@ interface LocalFont {
 
 interface Window {
   launchQueue: LaunchQueue
-  queryLocalFonts: () => Promise<LocalFont[]>
+  queryLocalFonts?: () => Promise<LocalFont[]>
 }

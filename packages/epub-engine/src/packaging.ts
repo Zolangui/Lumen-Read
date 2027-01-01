@@ -1,4 +1,3 @@
-import { qs, qsa, qsp, indexOfElementNode } from './utils/core'
 import type {
   PackagingMetadataObject,
   PackagingSpineItem,
@@ -7,6 +6,7 @@ import type {
   PackagingObject,
   NavItem,
 } from './types'
+import { qs, qsa, qsp, indexOfElementNode } from './utils/core'
 
 const DC_NS = 'http://purl.org/dc/elements/1.1/'
 
@@ -26,6 +26,8 @@ class Packaging {
   navPath!: string
   ncxPath!: string
   coverPath!: string
+  /** EPUB 2 guide page, distinct from the raster cover asset. */
+  coverPage?: { href: string; title: string }
   spineNodeIndex!: number
   spine!: PackagingSpineItem[]
   metadata!: PackagingMetadataObject
@@ -75,6 +77,12 @@ class Packaging {
     this.navPath = this.findNavPath(manifestNode)
     this.ncxPath = this.findNcxPath(manifestNode, spineNode)
     this.coverPath = this.findCoverPath(packageDocument)
+    const guide = qs(packageDocument, 'guide')
+    const cover = guide && qsp(guide, 'reference', { type: 'cover' })
+    const href = cover?.getAttribute('href')?.trim()
+    this.coverPage = href
+      ? { href, title: cover?.getAttribute('title')?.trim() ?? '' }
+      : undefined
 
     this.spineNodeIndex = indexOfElementNode(spineNode)
 
@@ -302,9 +310,6 @@ class Packaging {
    * @return {string} href
    */
   findCoverPath(packageXml: Document): string {
-    const pkg = qs(packageXml, 'package')
-    const _epubVersion = pkg?.getAttribute('version')
-
     // Try parsing cover with epub 3.
     // var node = packageXml.querySelector("item[properties='cover-image']");
     const node = qsp(packageXml, 'item', { properties: 'cover-image' })
@@ -409,6 +414,7 @@ class Packaging {
     this.navPath = undefined!
     this.ncxPath = undefined!
     this.coverPath = undefined!
+    this.coverPage = undefined
     this.spineNodeIndex = undefined!
     this.spine = undefined!
     this.metadata = undefined!

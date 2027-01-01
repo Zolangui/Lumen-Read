@@ -28,18 +28,19 @@ export default {
   'typography.page_view.single_page': 'Página única',
   'typography.page_view.double_page': 'Doble página',
   'typography.font_family': 'Fuente',
-  'typography.font_family_hint':
-    'Elige una fuente estándar o carga las fuentes instaladas en este dispositivo.',
+  'typography.font_family_hint': 'Abre para comprobar fuentes del dispositivo.',
   'typography.font_family_load_local': 'Cargar fuentes del dispositivo',
-  'typography.font_family_loading': 'Cargando fuentes...',
-  'typography.font_family_ready': 'Fuentes del dispositivo cargadas',
-  'typography.font_family_unsupported':
-    'Este navegador no puede mostrar las fuentes del dispositivo. Aun así, puedes escribir el nombre de una fuente.',
+  'typography.font_family_loading': 'Comprobando fuentes…',
+  'typography.font_family_ready': 'Fuentes disponibles · {count}',
+  'typography.font_family_partial':
+    'La lista puede estar incompleta. Prueba otro nombre en la búsqueda.',
   'typography.font_family_failed':
-    'No se pudieron cargar las fuentes del dispositivo. Aun así, puedes escribir el nombre de una fuente.',
-  'typography.font_family_custom': 'Familia de fuente personalizada',
-  'typography.font_family_custom_placeholder':
-    'Escribe el nombre de una fuente instalada',
+    'No se pudieron consultar las fuentes. Reintenta o prueba un nombre.',
+  'typography.font_family_search': 'Buscar fuente por nombre',
+  'typography.font_family_test': 'Probar este nombre',
+  'typography.font_family_unavailable':
+    'El navegador no pudo cargar esta fuente.',
+  'typography.font_family_refresh': 'Volver a comprobar',
   'typography.font_size': 'Tamaño de fuente',
   'typography.font_weight': 'Peso de fuente',
   'typography.line_height': 'Altura de línea',
@@ -162,7 +163,9 @@ export default {
   'annotation.empty_annotations':
     'Resalta texto para agregar anotaciones o notas.',
   'toc.header': 'Tabla de contenidos',
+  'toc.return': 'Volver a la posición anterior',
   'image.header': 'Imagenes',
+  'image.version': 'Versión de la imagen',
   'image.untitled_section': 'Seccion sin titulo',
   'image.indexing': 'Buscando imágenes…',
   'image.empty': 'No se encontraron imágenes en este libro.',
@@ -173,6 +176,9 @@ export default {
   'search.collapse_results': 'Contraer resultados',
   'timeline.header': 'Estadísticas de lectura',
   'timeline.today_time': 'Tiempo de hoy',
+  'timeline.time_minutes': 'Solo minutos',
+  'timeline.time_seconds': 'Minutos y segundos',
+  'timeline.time_hidden': 'Oculto',
   'timeline.streak': 'Racha',
   'timeline.day': 'Día',
   'timeline.days': 'Días',

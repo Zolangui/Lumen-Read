@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import vm from 'node:vm'
@@ -239,9 +240,38 @@ describe('offline UI and release metadata', () => {
           'authenticationInfo',
           'personalCommunications',
           'websiteContent',
-          'technicalAndInteraction',
         ])
+        expect(manifest.host_permissions).toBeUndefined()
+        expect(manifest.permissions).toEqual(['storage'])
       }
+    }
+  })
+
+  it('adds optional Dropbox access only to Firefox builds with an OAuth client', () => {
+    const { firefoxManifest } = createRequire(import.meta.url)(
+      '../../../scripts/firefox-manifest',
+    )
+    const configured = firefoxManifest('test-id')
+    expect(configured.permissions).toContain('identity')
+    expect(configured.host_permissions).toBeUndefined()
+    expect(
+      configured.optional_host_permissions.filter((host: string) =>
+        host.includes('dropbox'),
+      ),
+    ).toEqual([
+      'https://api.dropboxapi.com/*',
+      'https://content.dropboxapi.com/*',
+    ])
+    expect(
+      configured.browser_specific_settings.gecko.data_collection_permissions
+        .optional,
+    ).toContain('technicalAndInteraction')
+    for (const id of [undefined, '', '   ']) {
+      const local = firefoxManifest(id)
+      expect(local.permissions).toEqual(['storage'])
+      expect(JSON.stringify(local)).not.toMatch(
+        /dropbox|technicalAndInteraction/i,
+      )
     }
   })
 

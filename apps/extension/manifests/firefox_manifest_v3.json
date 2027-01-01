@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Lumen Read",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "description": "Redefine ePub reader",
   "icons": {
     "16": "icons/icon-16.png",
@@ -15,7 +15,7 @@
     },
     "default_title": "Lumen Read"
   },
-  "permissions": ["storage", "identity"],
+  "permissions": ["storage"],
   "optional_permissions": ["trialML"],
   "optional_host_permissions": [
     "https://api.openai.com/*",
@@ -32,7 +32,6 @@
     "http://localhost/*",
     "http://127.0.0.1/*"
   ],
-  "host_permissions": ["*://*.dropboxapi.com/*"],
   "background": {
     "scripts": ["background.js"]
   },
@@ -74,8 +73,7 @@
         "optional": [
           "authenticationInfo",
           "personalCommunications",
-          "websiteContent",
-          "technicalAndInteraction"
+          "websiteContent"
         ]
       }
     }

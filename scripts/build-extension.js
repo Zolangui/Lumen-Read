@@ -8,6 +8,7 @@ const {
   copyHardenedJavaScript,
   removeWebpackFunctionFallbacks,
 } = require('./extension-csp')
+const { configuredClientId, firefoxManifest } = require('./firefox-manifest')
 const {
   normalizePackagedAssets,
   verifyExtensionOutput,
@@ -150,10 +151,10 @@ async function build() {
 
     console.log('Copying files...')
 
-    const manifestFile =
-      browser === 'chrome'
-        ? 'chrome_manifest_v3.json'
-        : 'firefox_manifest_v3.json'
+    const manifest =
+      browser === 'firefox'
+        ? firefoxManifest(configuredClientId(readerDir))
+        : await fs.readJson(path.join(manifestsDir, 'chrome_manifest_v3.json'))
 
     // 4. Copy files
     // Copy static files first (bulk copy)
@@ -178,10 +179,9 @@ async function build() {
     // Overwrite specific files in parallel
     await Promise.all([
       // Copy manifest (overwrites web manifest)
-      fs.copy(
-        path.join(manifestsDir, manifestFile),
-        path.join(distDir, 'manifest.json'),
-      ),
+      fs.writeJson(path.join(distDir, 'manifest.json'), manifest, {
+        spaces: 2,
+      }),
 
       // Copy background script
       fs.copy(

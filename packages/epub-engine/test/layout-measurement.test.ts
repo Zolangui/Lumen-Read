@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import ePub from '../src/epub'
+import type { SectionLayoutMeasurement } from '../src/layout-atlas'
 import {
   LayoutMeasurementIncompleteError,
   LayoutMeasurementSession,
@@ -44,7 +45,7 @@ describe('LayoutMeasurementSession', () => {
     ).toBe(true)
   })
 
-  it('renders only clone views and clears each one before the next section', async () => {
+  it.each([false, true])('clones once (resume: %s)', async (interrupt) => {
     const book = ePub(getFixtureUrl('/alice/'))
     cleanup = () => book.destroy()
     await book.ready
@@ -80,7 +81,24 @@ describe('LayoutMeasurementSession', () => {
       },
     })
 
-    const measurements = await session.measure()
+    const completedSections: SectionLayoutMeasurement[] = []
+    if (interrupt) {
+      const controller = new AbortController()
+      await expect(
+        session.measure({
+          signal: controller.signal,
+          onProgress: ({ measurement }) => {
+            completedSections.push(measurement)
+            if (measurement.linear) controller.abort()
+          },
+        }),
+      ).rejects.toMatchObject({ name: 'AbortError' })
+      expect(displayedSections).toHaveLength(1)
+      expect(
+        document.querySelector('[data-lumen-layout-measurement]'),
+      ).toBeNull()
+    }
+    const measurements = await session.measure({ completedSections })
 
     expect(displayedSections).toEqual(
       book.spine.spineItems

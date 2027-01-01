@@ -14,7 +14,7 @@ Your EPUBs should stay readable — even in dark mode.
 Lumen Read is a private, customizable EPUB reader for Firefox and Chromium
 browsers. Adjust the page to your preferences, highlight a passage, and return
 to your book at your own pace. Ordinary reading needs no Lumen account or AI key.
-AI and Dropbox are optional.
+AI is optional. Dropbox sync is available in builds configured for it.
 
 [Install Lumen Read from Firefox Add-ons](https://addons.mozilla.org/firefox/addon/lumen-read/?utm_source=github&utm_medium=readme&utm_content=primary-cta&utm_campaign=reader-first)
 
@@ -99,9 +99,9 @@ browser storage on your device.
   your provider, or enter the ID offered by an approved compatible endpoint.
 - **Local AI is optional.** Downloading local models and connecting to a local
   server both require an explicit action.
-- **Dropbox sync is optional.** When enabled, selected library data is sent
-  directly between your browser and Dropbox; it does not pass through a Lumen
-  server.
+- **Dropbox sync is optional.** The default Firefox build omits Dropbox.
+  [Builds configured for sync](docs/extension-data-consent.md) request Dropbox
+  access when you choose Authorize. Selected library data goes directly to Dropbox.
 - **No Sentry telemetry in extension releases.** Published extension builds do
   not include Sentry error or performance reporting.
 

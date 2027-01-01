@@ -4,14 +4,21 @@ import {
   DATA_FILENAME,
   dropboxBooksFetcher,
   dropboxFilesFetcher,
+  isDropboxAvailable,
 } from '@flow/reader/sync'
 
 export function useRemoteFiles() {
-  return useSWR('/files', dropboxFilesFetcher, { shouldRetryOnError: false })
+  return useSWR(isDropboxAvailable() ? '/files' : null, dropboxFilesFetcher, {
+    shouldRetryOnError: false,
+  })
 }
 
 export function useRemoteBooks() {
-  return useSWR(`/${DATA_FILENAME}`, dropboxBooksFetcher, {
-    shouldRetryOnError: false,
-  })
+  return useSWR(
+    isDropboxAvailable() ? `/${DATA_FILENAME}` : null,
+    dropboxBooksFetcher,
+    {
+      shouldRetryOnError: false,
+    },
+  )
 }

@@ -20,6 +20,11 @@ address. A loopback provider sends requests to the local server you configure.
 
 ## Optional Dropbox sync
 
+Firefox builds without Dropbox support omit the sync controls and Dropbox
+permissions. In builds that support sync, Firefox may offer an optional
+technical and interaction data checkbox during installation. This covers
+reading positions and preferences. Checking the box alone does not connect Dropbox.
+
 If you authorize Dropbox, library records, annotations, saved chat sessions, reading positions
 and typography are synchronized directly with Dropbox, without passing through
 our servers. Dropbox credentials and refresh tokens are used for authentication;
@@ -29,7 +34,7 @@ Dropbox's own privacy policies apply.
 ## Your choices
 
 You can keep reading without enabling either feature. Cloud content sharing is
-controlled in AI settings; Dropbox can be disconnected in synchronization settings.
+controlled in AI settings. Where available, Dropbox can be disconnected in synchronization settings.
 In Firefox you can also grant or revoke optional data permissions in the
 extension's **Permissions and data** panel. Revocation blocks future requests; it
 cannot retrieve information already sent to a service. Disconnecting a service

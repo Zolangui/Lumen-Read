@@ -34,17 +34,19 @@ export default {
   'typography.page_view.single_page': 'Single Page',
   'typography.page_view.double_page': 'Double Page',
   'typography.font_family': 'Font Family',
-  'typography.font_family_hint':
-    'Choose a standard font or load the fonts installed on this device.',
+  'typography.font_family_hint': 'Open to check fonts on this device.',
   'typography.font_family_load_local': 'Load device fonts',
-  'typography.font_family_loading': 'Loading fonts...',
-  'typography.font_family_ready': 'Device fonts loaded',
-  'typography.font_family_unsupported':
-    'This browser cannot list device fonts. You can still enter a font family name.',
+  'typography.font_family_loading': 'Checking fonts…',
+  'typography.font_family_ready': 'Available fonts · {count}',
+  'typography.font_family_partial':
+    'This list may be incomplete. Search to test another name.',
   'typography.font_family_failed':
-    'Unable to load device fonts. You can still enter a font family name.',
-  'typography.font_family_custom': 'Custom font family',
-  'typography.font_family_custom_placeholder': 'Enter an installed font name',
+    'Could not list fonts. Try again or test a name.',
+  'typography.font_family_search': 'Search by font name',
+  'typography.font_family_test': 'Test this name',
+  'typography.font_family_unavailable':
+    'Your browser could not load this font.',
+  'typography.font_family_refresh': 'Check again',
   'typography.font_size': 'Font Size',
   'typography.font_weight': 'Font Weight',
   'typography.line_height': 'Line Height',
@@ -183,9 +185,11 @@ export default {
 
   // TOC View
   'toc.header': 'Table of Contents',
+  'toc.return': 'Back to previous position',
 
   // Image View
   'image.header': 'Images',
+  'image.version': 'Image version',
   'image.untitled_section': 'Untitled Section',
   'image.indexing': 'Scanning images…',
   'image.empty': 'No images found in this book.',
@@ -200,6 +204,9 @@ export default {
   // Timeline View
   'timeline.header': 'Reading Stats',
   'timeline.today_time': "Today's Time",
+  'timeline.time_minutes': 'Minutes only',
+  'timeline.time_seconds': 'Minutes and seconds',
+  'timeline.time_hidden': 'Hidden',
   'timeline.streak': 'Streak',
   'timeline.day': 'Day',
   'timeline.days': 'Days',

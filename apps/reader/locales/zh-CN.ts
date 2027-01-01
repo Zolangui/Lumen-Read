@@ -39,15 +39,17 @@ export default {
   'typography.page_view.single_page': '单页',
   'typography.page_view.double_page': '双页',
   'typography.font_family': '字体',
-  'typography.font_family_hint': '选择标准字体，或加载此设备上安装的字体。',
+  'typography.font_family_hint': '打开以检查此设备上的字体。',
   'typography.font_family_load_local': '加载设备字体',
-  'typography.font_family_loading': '正在加载字体...',
-  'typography.font_family_ready': '设备字体已加载',
-  'typography.font_family_unsupported':
-    '此浏览器无法列出设备字体。你仍可手动输入字体名称。',
-  'typography.font_family_failed': '无法加载设备字体。你仍可手动输入字体名称。',
-  'typography.font_family_custom': '自定义字体名称',
-  'typography.font_family_custom_placeholder': '输入已安装的字体名称',
+  'typography.font_family_loading': '正在检查字体…',
+  'typography.font_family_ready': '可用字体 · {count}',
+  'typography.font_family_partial':
+    '列表可能不完整。可搜索其他字体名称进行检查。',
+  'typography.font_family_failed': '无法列出字体。请重试或输入名称进行检查。',
+  'typography.font_family_search': '按字体名称搜索',
+  'typography.font_family_test': '检查此名称',
+  'typography.font_family_unavailable': '浏览器无法加载此字体。',
+  'typography.font_family_refresh': '重新检查',
   'typography.font_size': '字号',
   'typography.font_weight': '字重',
   'typography.line_height': '行高',
@@ -177,9 +179,11 @@ export default {
 
   // TOC View
   'toc.header': '目录',
+  'toc.return': '返回上一阅读位置',
 
   // Image View
   'image.header': '图片',
+  'image.version': '图片版本',
   'image.untitled_section': '无标题章节',
   'image.indexing': '正在扫描图片…',
   'image.empty': '本书中未找到图片。',
@@ -194,6 +198,9 @@ export default {
   // Timeline View
   'timeline.header': '阅读统计',
   'timeline.today_time': '今日阅读时间',
+  'timeline.time_minutes': '仅分钟',
+  'timeline.time_seconds': '分钟和秒',
+  'timeline.time_hidden': '隐藏',
   'timeline.streak': '连续阅读',
   'timeline.day': '天',
   'timeline.days': '天',

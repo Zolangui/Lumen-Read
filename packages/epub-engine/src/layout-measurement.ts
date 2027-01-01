@@ -25,7 +25,7 @@ import type { LayoutSettings, RequestFunction } from './types'
  * section is rendered or settled changes; callers include it in their atlas
  * fingerprint so stale visual measurements cannot be reused.
  */
-export const LAYOUT_MEASUREMENT_SESSION_VERSION = 7 as const
+export const LAYOUT_MEASUREMENT_SESSION_VERSION = 8 as const
 
 export interface LayoutMeasurementRendererSettings {
   /** Effective global layout settings from the visible rendition. */
@@ -67,6 +67,8 @@ export class LayoutMeasurementIncompleteError extends Error {
 export interface LayoutMeasurementRunOptions {
   signal?: AbortSignal
   onProgress?: (progress: LayoutMeasurementProgress) => void
+  /** Finished prefix from the same book and rendering configuration. */
+  completedSections?: readonly SectionLayoutMeasurement[]
 }
 
 function abortError(): DOMException {
@@ -417,16 +419,36 @@ export class LayoutMeasurementSession {
 
     try {
       throwIfAborted(runOptions.signal)
-      this.createManager()
       const sourceSections = this.options.book.spine.spineItems.slice()
-      const measurements: SectionLayoutMeasurement[] = []
+      const measurements = runOptions.completedSections?.slice() ?? []
+      if (
+        measurements.some((measurement, index) => {
+          const section = sourceSections[index]
+          return (
+            !section ||
+            section.index !== measurement.spineIndex ||
+            section.href !== measurement.resourceHref ||
+            section.linear !== measurement.linear ||
+            measurement.measurementVersion !==
+              SECTION_LAYOUT_MEASUREMENT_VERSION
+          )
+        })
+      ) {
+        measurements.length = 0
+      }
+      if (measurements.length < sourceSections.length) this.createManager()
 
-      for (let position = 0; position < sourceSections.length; position += 1) {
+      for (
+        let position = measurements.length;
+        position < sourceSections.length;
+        position += 1
+      ) {
         throwIfAborted(controller.signal)
         const sourceSection = sourceSections[position]!
         const measurement = sourceSection.linear
           ? await this.measureSectionWithRetry(sourceSection, controller.signal)
           : this.skippedMeasurement(sourceSection)
+        throwIfAborted(controller.signal)
         measurements.push(measurement)
         runOptions.onProgress?.({
           completed: position + 1,
