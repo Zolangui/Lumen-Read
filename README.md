@@ -3,7 +3,7 @@
 
 # Lumen Read
 
-Your EPUBs should stay readable — even in dark mode.
+An offline EPUB reader for Firefox and Chromium.
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Firefox 142+](https://img.shields.io/badge/Firefox-142%2B-orange.svg)](apps/extension/manifests/firefox_manifest_v3.json)
@@ -11,35 +11,36 @@ Your EPUBs should stay readable — even in dark mode.
 
 </div>
 
-Lumen Read is a private, customizable EPUB reader for Firefox and Chromium
-browsers. Adjust the page to your preferences, highlight a passage, and return
-to your book at your own pace. Ordinary reading needs no Lumen account or AI key.
-AI is optional. Dropbox sync is available in builds configured for it.
+Read your EPUBs offline, highlight passages, take notes, and track your reading
+time and streaks. Lumen Read keeps your library on your device. You can start
+reading without an account or an AI key.
 
 [Install Lumen Read from Firefox Add-ons](https://addons.mozilla.org/firefox/addon/lumen-read/?utm_source=github&utm_medium=readme&utm_content=primary-cta&utm_campaign=reader-first)
 
-## Meet LPE: a dark theme should not hide your book
+## How LPE adapts a book to light and dark themes
 
-Have you opened an EPUB in dark mode only to find black text on a dark page?
-Changing the reader's background alone cannot fix every book's own styles.
+Some EPUBs set their own text colours. Switch to a dark theme and a paragraph
+can disappear into the background. On a light page, a faint table grid can
+make it hard to tell which numbers belong together.
 
-The **Lumen Presentation Engine (LPE)** inspects the rendered page and applies
-targeted, validated repairs when it can establish a safe correction:
+The **Lumen Presentation Engine (LPE)** checks the page as it appears in your
+chosen theme. It can improve contrast for text, bullets, table borders, and
+worksheet lines while preserving meaningful colour differences where possible.
 
-- **Recover contrast** for text, list bullets, and borders such as table grids
-  and worksheet lines.
-- **Respect the book's visual identity** by retaining meaningful colour
-  differences where possible, rather than painting everything the same grey or
-  globally inverting illustrations.
-- **Leave your EPUB intact.** Repairs affect the reading view, not the stored
-  book, and run locally without AI, an API key, or a Lumen server.
+|                               Adaptive presentation off                               |                                                 Adaptive presentation on                                                  |
+| :-----------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------------------------------------------: |
+| [![Dark body text blends into the dark page](assets/lpe-off.png)](assets/lpe-off.png) | [![The body text is legible and the blue heading and pink callout remain distinct](assets/lpe-on.png)](assets/lpe-on.png) |
 
-Try it in **Theme → Adaptive presentation (Beta)**. It is optional, off by
-default, and can be disabled at any time. Complex images, gradients and other
-uncertain paint can remain unchanged; LPE does not promise to fix every EPUB.
+Both screenshots show the same passage from _Small Pages, Quiet Moments_.
+Open either image for a closer look.
 
-The control is available in version 2.1.0. If your installed store version does
-not offer it yet, check the [GitHub releases](https://github.com/Zolangui/Lumen-Read/releases).
+LPE also helps with layout. In paginated view, you can scroll some wide tables
+sideways within the page when they fit the page height.
+
+To try it, turn on **Theme → Adaptive presentation (Beta)**. It's off by
+default. Adjustments run locally without AI and leave your EPUB file untouched.
+LPE may leave complex backgrounds such as images and gradients unchanged.
+
 See the [reader guide](docs/readers/getting-started.md#if-text-is-hard-to-read-try-lpe)
 or the [implementation and limits](docs/lumen-presentation-engine-implementation.md).
 
@@ -57,8 +58,8 @@ software are not supported; Lumen does not remove DRM.
 
 ## Highlights
 
-- **Keep difficult EPUBs readable** — opt into LPE's Adaptive presentation for
-  targeted contrast repairs, without rewriting your book.
+- **Keep difficult EPUBs readable** — use Adaptive presentation to improve
+  contrast and navigate wide tables.
 - **Read your way** — customize fonts, spacing, themes, and layout globally or
   for one book at a time.
 - **Stay focused** — use Zen Mode, dark mode, full-screen reading, and
@@ -272,6 +273,13 @@ Adaptive is opt-in in production. The presentation-test build enables it for
 testing and uses a 7:1 minimum text contrast, versus 4.5:1 in production. A
 Published fallback restores the published presentation; it does not silently
 activate the legacy color-repair path.
+
+## Why I built Lumen Read
+
+While studying for Brazil's ENEM exam, I kept running into the same problems
+in my EPUB textbooks. Some colours were too saturated, others were hard to
+read, and wide tables spilled off the page. I started building a reader I
+wanted to study with. Those textbooks inspired the work on LPE.
 
 ## Contributing
 
